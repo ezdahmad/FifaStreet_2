@@ -8,7 +8,7 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 
 ![Main menu with Exit to Desktop selected](docs/main-menu.png)
 
-*Preview of the upcoming Exit to Desktop option.*
+*Exit to Desktop with the updated HD HUD Textures 2x menu.*
 
 ## What changed
 
@@ -46,6 +46,18 @@ HD HUD Textures 2x
 HD Menu Textures 2x
 HD Text 4x
 ~~~
+
+## Exit to Desktop (1.4)
+
+With the updated HD HUD Textures 2x mod enabled, select **Exit to Desktop** below Radio Stations. It exits immediately and runs the normal save backup check. If you already see the row, no patch is needed.
+
+For an older six-row **HD HUD Textures 2x** pack, close the game. With Python 3.11 or newer installed, run this from the game folder in PowerShell.
+
+~~~powershell
+py scripts\exit_menu.py "mods\HD HUD Textures 2x\data\aptanims\fe.viv" menu-update
+~~~
+
+Back up **fe.viv** and **fe.bh** from that same mod folder, then replace both with the files in **menu-update**. Repeat after rebuilding the combined HUD archive. The unmodified Xbox menu retains its six rows.
 
 ![Match preview](docs/match.jpg)
 

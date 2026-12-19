@@ -14,6 +14,11 @@ library = "FIFAStreet2.dll"  # <exe>.dll, which the executable delay loads
 # extra entry points
 [functions]
 
+# APT dispatches FSCommand URLs here after checking the prefix.
+[[hook]]
+at = 0x1DD84B
+call = "FifaMenuCommand"
+
 # sub_0004FBA0: a player whose appearance block [player+0x62C] is null skips the scale it reads from it (reports
 # 550/551, src/game/hooks.cpp)
 [[hook]]

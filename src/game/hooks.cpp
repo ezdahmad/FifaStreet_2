@@ -14,6 +14,18 @@
 
 #include "core/log.h"
 #include "cpu/x86_ops.h"
+#include "kernel/kernel.h"
+
+// The menu movie sends this command only on confirmation of its final row.
+// Match the complete, terminated URL and leave all other commands to the game.
+void FifaMenuCommand(X86Context& ctx, uint8_t* base) {
+    constexpr char command[] = "FSCommand:RemadeExitToDesktop";
+    const uint32_t url = X86_MEM32(ctx.esp + 4u);
+    for (uint32_t i = 0; i < sizeof(command); ++i)
+        if (X86_MEM8(url + i) != command[i]) return;
+    LOGR("Main menu: Exit to Desktop");
+    kernel::Shutdown(0);
+}
 
 namespace {
 // calls the game's function at va as the game does (ecx for a method, stack arguments pushed right to left) on the

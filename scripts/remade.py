@@ -5,7 +5,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = 'FifaStreet2-Remade-1.3.0-win64.zip'
+NAME = 'FifaStreet2-Remade-1.4.0-win64.zip'
 
 
 def package(stage, output):
@@ -26,7 +26,7 @@ def package(stage, output):
         for p in (stage / 'compiler').glob(pattern.removeprefix('compiler/')):
             if p.is_file():
                 include(p.relative_to(stage).as_posix(), p)
-    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/match.jpg', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
+    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/match.jpg', 'docs/main-menu.png', 'scripts/exit_menu.py', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
         include(name, ROOT / name)
     include('INSTALL.txt', ROOT / 'scripts/release/INSTALL.txt')
     licenses = stage / 'licenses'
