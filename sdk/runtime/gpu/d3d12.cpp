@@ -2835,6 +2835,21 @@ void D3D12Backend::DeliverReports() {
     }
 }
 
+// London's court blends with a backdrop that ends inside the camera frustum
+// near the lower left sideline. Extend that strip along Z, keeping its opposite
+// edge (Z ~= 1572) in place. Only change the upload, never guest memory.
+static bool LondonBackdrop(const State& s, const Assembled& a, uint32_t prim, uint32_t count) {
+    if (prim != 6 || count != 22 || a.index_count != 22 || a.vertex_count != 16 ||
+        a.buffer_count != 3 || a.elements[0].buffer != 0 || a.elements[0].offset != 0 ||
+        a.elements[0].format != DXGI_FORMAT_R32G32B32_FLOAT ||
+        a.buffers[0].stride != 12 || a.buffers[0].bytes != 192 || !s.textures[0]) return false;
+    TextureDesc t;
+    if (!Describe(s.textures[0], t) || t.width != 128 || t.height != 128 || t.format != 0x0C) return false;
+    constexpr uint32_t bytes = 128 * 128 / 2;  // DXT1 base level
+    if (t.data < mem::kContiguousBase || t.data > mem::kContiguousBase + mem::kPhysicalSize - bytes) return false;
+    return Hash(kernel::HostPtr(t.data), bytes) == 0xCC57ADFB0849A22Aull;
+}
+
 void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
     PerfScope perf_draw{g_perf.draw};
     g_perf.draws++;
@@ -2912,7 +2927,21 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     }
 
     if (app::Get().interp) MarkerMotion(s,a);
-    DrawGeometry(a);
+    // Replay reuses the first pass's uploaded vertex buffer.
+    if (!replay_ && LondonBackdrop(s, a, prim, count)) {
+        float positions[16][3];
+        auto& source = a.buffers[0].src;
+        const auto* original = source;
+        std::memcpy(positions, original, sizeof(positions));
+        for (auto& p : positions) p[2] = 1.5f * p[2] - 786.f;
+        source = reinterpret_cast<const uint8_t*>(positions);
+        DrawGeometry(a);
+        source = original;
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) LOGR("London: extended court backdrop");
+    } else {
+        DrawGeometry(a);
+    }
     EndCountedDraw(query);
 }
 
