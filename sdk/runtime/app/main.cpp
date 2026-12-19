@@ -463,6 +463,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             std::ofstream report(app::ExeDir() / "logs" / file);
             auto count = maintenance::Conflicts(mods, report);
             health::conflicts = count;
+            if (auto warnings = maintenance::CheckSources(mods, report))
+                LOGR("WARNING: %u mod compatibility issues. See logs/%s", warnings, file.c_str());
             LOGR("mods: %u file overrides, see logs/%s", count, file.c_str());
             if (!report) LOGE("mods: could not write report");
         } catch (...) { LOGE("mods: conflict scan incomplete"); }

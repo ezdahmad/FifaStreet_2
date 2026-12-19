@@ -5,6 +5,7 @@
 #include <map>
 #include <vector>
 #include <windows.h>
+#include "app/file_hash.h"
 
 namespace maintenance {
 namespace fs = std::filesystem;
@@ -58,15 +59,20 @@ inline void Snapshot(const fs::path& hdd, const fs::path& dest) {
     std::sort(files.begin(), files.end());
     std::string manifest;
     for (auto& f : files)
-        manifest += Utf8(f) + "\t" + std::to_string(fs::file_size(src / f)) + "\t" +
-                    std::to_string(fs::last_write_time(src / f).time_since_epoch().count()) + "\n";
+        manifest += Utf8(f) + "\t" + std::to_string(fs::file_size(src / f)) + "\n";
     if (!copies.empty()) {
+        // Compare actual files, including backups written by 1.2 with timestamps.
         std::ifstream in(copies.back() / ".remade-complete", std::ios::binary);
-        if (std::string(std::istreambuf_iterator<char>(in), {}) == manifest &&
-            std::all_of(files.begin(), files.end(), [&](auto& f) {
-                return fs::is_regular_file(copies.back() / "E" / f) &&
-                       SameBytes(copies.back() / "E" / f, src / f);
-            })) return;
+        std::string previous, line;
+        while (std::getline(in, line)) {
+            auto first = line.find('\t');
+            if (first == line.npos) break;
+            previous += line.substr(0, line.find('\t', first + 1)) + "\n";
+        }
+        if (in.eof() && previous == manifest && std::all_of(files.begin(), files.end(), [&](auto& f) {
+            auto backup = copies.back() / "E" / f;
+            return Plain(backup) && fs::is_regular_file(backup) && SameBytes(backup, src / f);
+        })) return;
     }
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
@@ -100,6 +106,76 @@ struct CaseLess {
         return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
     }
 };
+
+// Read only the two string fields written by the prompt builder. Never open a
+// path from metadata: compare the actual active providers in load order.
+inline std::string Field(std::string_view object, std::string_view name) {
+    auto k = object.find(name);
+    if (k == object.npos) return {};
+    auto pos = object.find_first_not_of(" \n\r\t", k + name.size());
+    if (pos == object.npos || object[pos] != ':') return {};
+    pos = object.find_first_not_of(" \n\r\t", pos + 1);
+    if (pos == object.npos || object[pos] != '"') return {};
+    std::string value;
+    while (++pos < object.size()) {
+        if (object[pos] == '"') return value;
+        if (object[pos] == '\\' && ++pos == object.size()) break;
+        value += object[pos];
+    }
+    return {};
+}
+
+inline unsigned CheckSources(const std::vector<std::string>& dirs, std::ostream& out) {
+    unsigned warnings = 0;
+    out << "\nCombined archives\n";
+    for (auto stem : {"fe", "ig"}) {
+        std::string file = std::string(stem) + ".viv";
+        auto relative = fs::path("data/aptanims") / file;
+        auto index = relative;
+        index.replace_extension(".bh");
+        std::vector<fs::path> providers;
+        fs::path header;
+        for (auto& d : dirs) {
+            auto root = fs::u8path(d);
+            if (fs::is_regular_file(root / relative)) providers.push_back(root);
+            if (header.empty() && fs::is_regular_file(root / index)) header = root;
+        }
+        auto warn = [&](const std::string& reason) {
+            out << "WARNING " << file << " - " << reason << '\n';
+            ++warnings;
+        };
+        if ((!providers.empty() && header != providers.front()) || (providers.empty() && !header.empty()))
+            warn("archive and .bh index have different providers");
+        for (auto& owner : providers) {
+            auto path = owner / "prompts.json";
+            if (!fs::is_regular_file(path)) continue;
+            if (fs::file_size(path) > 4 * 1024 * 1024) { warn("oversized prompts.json"); continue; }
+            std::ifstream in(path);
+            std::string json((std::istreambuf_iterator<char>(in)), {});
+            auto key = json.find("\"" + file + "\"");
+            if (key == json.npos) { warn("missing source metadata"); continue; }
+            auto object = std::string_view(json).substr(key, json.find('}', key) - key);
+            auto expected = Field(object, "\"base_hash\"");
+            auto source = Field(object, "\"source\"");
+            if (expected.size() != 64 || source.empty()) { warn("invalid source metadata"); continue; }
+            if (owner != providers.front()) warn(Utf8(owner.filename()) + " is shadowed by " + Utf8(providers.front().filename()));
+            auto name = fs::u8path(source).parent_path().parent_path().parent_path().filename();
+            fs::path base;
+            for (auto& candidate : providers) {
+                if (candidate == owner) continue;
+                if (candidate.filename() == name) { base = candidate; break; }
+                if (base.empty()) base = candidate;
+            }
+            if (base.empty()) { warn("source inactive or missing: " + Utf8(name)); continue; }
+            auto actual = remade::Sha256(base / relative);
+            if (actual.empty()) warn("cannot read " + Utf8(base.filename()));
+            else if (actual != expected)
+                warn("source changed: " + Utf8(base.filename()) + ". Rebuild " + Utf8(owner.filename()));
+            else out << "OK " << file << " matches " << Utf8(base.filename()) << '\n';
+        }
+    }
+    return warnings;
+}
 
 inline unsigned Conflicts(const std::vector<std::string>& dirs, std::ostream& out) {
     std::map<std::wstring, std::string, CaseLess> first;

@@ -24,7 +24,7 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 2. Put your **USA Xbox ISO** inside **assets**. For extracted games, put **default.xbe** and the **data** folder directly inside **assets**.
 3. Open **FIFAStreet2.exe**. When the game is ready, press **Enter** or **A**.
 
-The first launch creates **FIFAStreet2.dll** locally. Later launches reuse it. No previous PC port, downloaded game DLL or separate compiler installation is needed.
+The Windows release includes the compiler in **compiler.zip**. The first launch creates **FIFAStreet2.dll** locally. Later launches reuse it. No previous PC port, downloaded game DLL or separate compiler installation is needed.
 
 Keep at least 1 GB free for compilation. If you already use an older version, keep it as a backup. You can bring over your **hdd** saves and optional **mods** after your first successful launch.
 
@@ -46,13 +46,13 @@ HD Menu Textures 2x
 HD Text 4x
 ~~~
 
-## Backups and troubleshooting (1.2)
+## Backups and troubleshooting (1.3)
 
-- **SaveBackups/hdd** keeps up to five snapshots. On startup, the game copies changed saves before opening them. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot’s **E** folder into **hdd**.
-- **logs/mod-conflicts.txt** shows which mod wins for each shared file. Overlap can be intentional.
+- **SaveBackups/hdd** keeps up to five snapshots. The game checks for changed saves at startup and on a clean exit. Failed writes skip the exit backup. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot’s **E** folder into **hdd**.
+- **logs/mod-conflicts.txt** shows which mod wins for each shared file. It also checks combined button archives against the active source packs recorded in **prompts.json**. Rebuild the combined pack if its source changed.
 - **logs/fifast2.log** records frame timing and warns when physical memory runs low.
 - **CrashDumps** contains local reports and dumps. Review them before sharing.
-- Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler** available for repairs.
+- Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler.zip** and **compiler.sha256** in the game folder for offline repairs.
 
 ## License
 

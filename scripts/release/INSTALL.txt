@@ -1,12 +1,12 @@
-FIFA Street 2 Remade 1.2.0 by Mark Ezdahmad
+FIFA Street 2 Remade 1.3.0 by Mark Ezdahmad
 Windows x64 | Standalone
 
 1. Extract the whole ZIP to a new writable folder with at least 1 GB free.
 2. Put your own USA Xbox ISO inside assets.
 3. Run FIFAStreet2.exe. Press Enter or A when the game is ready.
 
-The first launch builds FIFAStreet2.dll on this PC. Keep the compiler folder
-if you want to rebuild later. No previous PC port is needed.
+The first launch builds FIFAStreet2.dll on this PC. Keep compiler.zip and
+compiler.sha256 beside the EXE for automatic offline repairs. No previous PC port is needed.
 
 For extracted games, put default.xbe and the data folder inside assets.
 Optional HD font and texture mods are separate. See README.md for the order.

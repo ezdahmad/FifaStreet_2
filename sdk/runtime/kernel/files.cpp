@@ -1,4 +1,10 @@
 #include <algorithm>
+#include <cerrno>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -66,6 +72,8 @@ fs::path MatchCase(const fs::path& dir, const std::vector<std::string>& parts) {
     return cur;
 }
 
+#include "kernel/save_io.inc"
+
 struct File : Object {
     fs::path host;
     std::string xbox;
@@ -77,12 +85,14 @@ struct File : Object {
     std::vector<const Disc::Entry*> disc_entries;
     size_t next = 0;
     bool listed = false;
+    bool dirty = false;
     bool delete_on_close = false;
     std::mutex io;  // threads sharing a handle: seek and transfer stay together
     File() : Object(ObjType::File) {}
     ~File() override {
-        if (fp) std::fclose(fp);
+        if (fp && std::fclose(fp)) WriteFailure(errno);
         if (delete_on_close) {
+            std::lock_guard guard(g_mutation);
             std::error_code ec;
             fs::remove(host, ec);
         }
@@ -138,11 +148,11 @@ bool WildMatch(const std::string& pat, const std::string& s) {
 }
 
 // past 2 GB a long offset wraps on Windows
-void Seek(FILE* fp, uint64_t pos) {
+int Seek(FILE* fp, uint64_t pos) {
 #ifdef _WIN32
-    _fseeki64(fp, int64_t(pos), SEEK_SET);
+    return _fseeki64(fp, int64_t(pos), SEEK_SET);
 #else
-    fseeko(fp, off_t(pos), SEEK_SET);
+    return fseeko(fp, off_t(pos), SEEK_SET);
 #endif
 }
 
@@ -188,6 +198,12 @@ std::string ReadCString(uint32_t va, size_t max) {
         s += c;
     }
     return s;
+}
+
+// No further guest mutations after the final snapshot starts.
+bool BeginExitSnapshot() {
+    g_mutation.lock();
+    return CanSnapshot();
 }
 
 void MountDefaults(const std::string& game_dir, const std::string& data_dir) {
@@ -446,6 +462,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         IoStatus(iosb, kObjectPathNotFound, 0);
         return kObjectPathNotFound;
     }
+    std::unique_lock guard(g_mutation);
     FILE* fp = std::fopen(host.c_str(), mode);
     if (!fp && std::string(mode) == "r+b") fp = std::fopen(host.c_str(), "rb");  // read only media
     if (!fp) {
@@ -456,6 +473,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     auto f = std::make_shared<File>();
     f->host = host;
     f->xbox = Normalize(name);
+    guard.unlock();
     f->fp = fp;
     f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
     W32(handle_out, NewHandle(f));
@@ -516,7 +534,13 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
     ResetEvent(*f);
     std::lock_guard<std::mutex> lock(f->io);
     uint64_t pos = Offset(*f, off);
-    if (f->fp) Seek(f->fp, pos);
+    std::unique_lock guard(g_mutation, std::defer_lock);
+    if (write) guard.lock();
+    if (f->fp && Seek(f->fp, pos)) {
+        uint32_t status = write ? WriteFailure(errno) : 0xC0000185;
+        if (write) guard.unlock();
+        return Finish(*f, status, 0, event, apc, apc_ctx, iosb);
+    }
     uint32_t n = 0;
     while (n < len) {
         uint32_t at = pages ? R32(pages + n / 0x1000 * 8) + n % 0x1000 : buf + n;
@@ -528,7 +552,12 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         if (done < chunk) break;
     }
     f->pos = pos + n;
-    if (write && n < len) return Finish(*f, 0xC000007F, n, event, apc, apc_ctx, iosb);  // disk full
+    if (write) {
+        if (n) f->dirty = true;
+        uint32_t status = (n < len || std::fflush(f->fp)) ? WriteFailure(errno) : kSuccess;
+        guard.unlock();
+        if (status != kSuccess) return Finish(*f, status, n, event, apc, apc_ctx, iosb);
+    }
     if (!write && len && !n) return Finish(*f, kEndOfFile, 0, event, apc, apc_ctx, iosb);
     return Finish(*f, kSuccess, n, event, apc, apc_ctx, iosb);
 }
@@ -539,6 +568,12 @@ KERNEL_EXPORT(236, NtWriteFile, 8) { return Transfer(a, true, 0); }
 KERNEL_EXPORT(220, NtReadFileScatter, 8) { return Transfer(a, false, a[5]); }
 KERNEL_EXPORT(237, NtWriteFileGather, 8) { return Transfer(a, true, a[5]); }
 
+static uint32_t ReportIOError(uint32_t iosb, int error) {
+    auto status = WriteFailure(error);
+    IoStatus(iosb, status, 0);
+    return status;
+}
+
 KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
     uint32_t h = a[0], iosb = a[1], out = a[2], len = a[3], cls = a[4];
     auto f = FileFromHandle(h);
@@ -546,7 +581,8 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
     std::error_code ec;
     uint64_t size = f->dir ? 0 : f->entry ? f->entry->size : fs::file_size(f->host, ec);
     if (f->fp) {
-        std::fflush(f->fp);
+        std::lock_guard lock(f->io);
+        if (std::fflush(f->fp)) return ReportIOError(iosb, errno);
         size = fs::file_size(f->host, ec);
     }
     std::memset(HostPtr(out), 0, len);
@@ -598,9 +634,14 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
         case 20:  // end of file
             if (f->fp) {
                 std::lock_guard<std::mutex> lock(f->io);
-                std::fflush(f->fp);
+                std::lock_guard guard(g_mutation);
+                if (std::fflush(f->fp)) return ReportIOError(iosb, errno);
                 uint64_t size = fs::file_size(f->host, ec);
-                if (cls == 20 || R64(in) < size) fs::resize_file(f->host, R64(in), ec);
+                if (!ec && (cls == 20 || R64(in) < size)) {
+                    fs::resize_file(f->host, R64(in), ec);
+                    f->dirty = true;
+                }
+                if (ec) return ReportIOError(iosb, ec == std::errc::no_space_on_device ? ENOSPC : EIO);
             }
             break;
         case 13:  // disposition
@@ -611,7 +652,9 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             std::string target = ReadAnsiString(in + 8);
             std::string host = ResolvePath(target, root);
             if (host.empty()) return kObjectPathNotFound;
-            if (f->fp) std::fflush(f->fp);
+            std::lock_guard lock(f->io);
+            std::lock_guard guard(g_mutation);
+            if (f->fp && std::fflush(f->fp)) return ReportIOError(iosb, errno);
             fs::rename(f->host, host, ec);
             if (ec) return kAccessDenied;
             f->host = host;
@@ -728,15 +771,21 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
 KERNEL_EXPORT(195, NtDeleteFile, 1) {
     std::string host = ResolvePath(ReadAnsiString(R32(a[0] + 4)), R32(a[0]));
     std::error_code ec;
+    std::lock_guard guard(g_mutation);
     if (host.empty() || !fs::remove(host, ec)) return kObjectNameNotFound;
     return kSuccess;
 }
 
 KERNEL_EXPORT(198, NtFlushBuffersFile, 2) {
-    if (auto f = FileFromHandle(a[0]))
-        if (f->fp) std::fflush(f->fp);
-    IoStatus(a[1], kSuccess, 0);
-    return kSuccess;
+    auto f = FileFromHandle(a[0]);
+    uint32_t status = f ? kSuccess : kInvalidHandle;
+    if (f && f->fp) {
+        std::lock_guard lock(f->io);
+        std::lock_guard guard(g_mutation);
+        status = FlushHost(f->fp, f->dirty);
+    }
+    IoStatus(a[1], status, 0);
+    return status;
 }
 
 KERNEL_EXPORT(200, NtFsControlFile, 10) {

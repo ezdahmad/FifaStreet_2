@@ -5,7 +5,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = 'FifaStreet2-Remade-1.2.0-win64.zip'
+NAME = 'FifaStreet2-Remade-1.3.0-win64.zip'
 
 
 def package(stage, output):
@@ -41,12 +41,25 @@ def package(stage, output):
             'compiler/include/freestanding/cstdint', 'compiler/xdk/5849/layout.toml'} <= files.keys():
         raise ValueError('Missing compiler headers or XDK layout')
     output.mkdir(parents=True, exist_ok=True)
+    # Ship the compiler once. Windows extracts this archive only on a rebuild.
+    tools = output / 'compiler.zip'
+    with zipfile.ZipFile(tools, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
+        for name in sorted(list(files)):
+            if name.startswith('compiler/'):
+                bundle.write(files.pop(name), name)
+    with zipfile.ZipFile(tools) as bundle:
+        if bundle.testzip() is not None:
+            raise ValueError('Compiler archive verification failed')
+    digest = output / 'compiler.sha256'
+    digest.write_text(hashlib.sha256(tools.read_bytes()).hexdigest() + '\n', encoding='ascii')
+    include('compiler.sha256', digest)
+    include('compiler.zip', tools)
     path = output / NAME
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, src in sorted(files.items()):
             if name.lower().endswith(('.iso', '.xbe', 'fifastreet2.dll', '.raw', '.obj')):
                 raise ValueError(name)
-            archive.write(src, name)
+            archive.write(src, name, compress_type=zipfile.ZIP_STORED if name == "compiler.zip" else zipfile.ZIP_DEFLATED)
         archive.writestr('settings.toml', 'fps_cap = 60\nframe_interpolation = true\n')
         archive.writestr('assets/README.txt', 'Place your own USA Xbox disc image (.iso) here, or default.xbe with its data folder.\n')
     with zipfile.ZipFile(path) as archive:

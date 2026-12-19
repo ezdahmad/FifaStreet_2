@@ -14,6 +14,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include "app/maintenance.h"
 #else
 #include <unistd.h>
 #endif
@@ -216,6 +217,15 @@ void Relaunch(const char* exe) {
 }
 
 void Shutdown(int code) {
+#ifdef _WIN32
+    if (!code && !g_relaunching && BeginExitSnapshot()) {
+        try {
+            auto hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : std::wstring(L"hdd");
+            maintenance::Snapshot(app::ExeDir() / hdd, app::ExeDir() / "SaveBackups" / hdd);
+            LOGR("saves: clean exit backup check complete");
+        } catch (...) { LOGE("saves: exit backup failed, previous snapshots retained"); }
+    }
+#endif
     LOGR("Exit (%d)", code);
     logx::Flush();
     std::_Exit(code);

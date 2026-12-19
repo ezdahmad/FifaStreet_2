@@ -1,7 +1,6 @@
 // The recompiled game code is built on the player's PC, so a release carries none of it: xbe_recomp translates each
 // xbe of GameInfo::images to C++, clang compiles that and lld links it into <exe>.dll beside the executables, all from
-// the compiler folder. The first start does this behind a progress window. Finished objects are kept, so a closed window
-// or a crash loses only the files in progress and the next start carries on.
+// the compiler folder. Rebuilds restore the packaged tools offline and regenerate every object.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -22,6 +21,7 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "app/file_hash.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "hook_exports.h"
@@ -125,7 +125,7 @@ bool RecordFailure(const std::wstring& what) {
 
 // an image to build, with what its finished DLL is stamped with
 struct Target {
-    const Image* image = nullptr;
+    Image* image = nullptr;
     std::vector<uint8_t> xbe;
     std::string stamp;
 };
@@ -147,8 +147,8 @@ bool ReadXbe(const GameFiles& game, const char* name, std::vector<uint8_t>& out)
     return disc && disc->Load(name, out);
 }
 
-bool StaleTargets(const GameFiles& game, const std::vector<Image>& images, std::vector<Target>& stale) {
-    for (const Image& image : images) {
+bool StaleTargets(const GameFiles& game, std::vector<Image>& images, std::vector<Target>& stale) {
+    for (Image& image : images) {
         Target target{&image};
         if (!ReadXbe(game, image.xbe.c_str(), target.xbe) || target.xbe.empty()) {
             if (image.xbe == IMAGE_XBE) return RecordFailure(L"Cannot verify the game executable. Check your Xbox image.");
@@ -180,28 +180,15 @@ uint32_t PartitionCount(const Image& image) {
     }
 }
 
-// the newest of what every object of an image is built from besides its own source
-fs::file_time_type SharedInputsTime(const Image& image) {
-    std::error_code ec;
-    fs::file_time_type newest = fs::last_write_time(WorkDir(image) / "x86_recomp_shared.h", ec);
-    newest = std::max(newest, fs::last_write_time(CompilerDir() / "clang.exe", ec));
-    for (auto& e : fs::recursive_directory_iterator(CompilerDir() / "include", ec))
-        newest = std::max(newest, e.last_write_time(ec));
-    return newest;
-}
-
-// the image's sources whose object is missing or older than what it is built from
+// Never relink stale or partially written object files after an interrupted build.
 void AddJobs(const Image& image, std::vector<Job>& jobs) {
     fs::path work = WorkDir(image);
     std::vector<std::string> names{"x86_func_mapping"};
     for (uint32_t i = 0; i < PartitionCount(image); i++) names.push_back("x86_recomp." + std::to_string(i));
-    fs::file_time_type shared = SharedInputsTime(image);
     for (const std::string& name : names) {
         Job job{work / (name + ".cpp"), work / (name + ".obj")};
         std::error_code ec;
         job.bytes = fs::file_size(job.source, ec);
-        fs::file_time_type built = fs::last_write_time(job.object, ec);
-        if (!ec && built > shared && built > fs::last_write_time(job.source, ec)) continue;
         jobs.push_back(std::move(job));
     }
 }
@@ -222,31 +209,46 @@ public:
         job_ = CreateJobObjectW(nullptr, nullptr);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
         limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
+        if (job_ && !SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limit, sizeof(limit))) {
+            CloseHandle(job_);
+            job_ = nullptr;
+        }
         SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
         DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
         DWORD attributes = FILE_ATTRIBUTE_NORMAL;
         log_ = CreateFileW(CompileLog().c_str(), FILE_APPEND_DATA, share, &inherit, CREATE_ALWAYS, attributes, nullptr);
     }
     ~Processes() {
-        CloseHandle(job_);
+        if (job_) CloseHandle(job_);
         if (log_ != INVALID_HANDLE_VALUE) CloseHandle(log_);
     }
 
     // null when it did not start; its output goes to logs\compile.log
     HANDLE Start(std::wstring command, const fs::path& dir) {
-        STARTUPINFOW si{sizeof(si)};
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdOutput = log_;
-        si.hStdError = log_;
+        // Attach at process creation. An interruption between CreateProcess and
+        // AssignProcessToJobObject used to strand a suspended compiler.
+        if (!job_) return nullptr;
+        SIZE_T bytes = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+        std::vector<unsigned char> attributes(bytes);
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = log_;
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes)) return nullptr;
         PROCESS_INFORMATION pi{};
-        DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS;
-        if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, flags, nullptr, dir.c_str(), &si, &pi)) {
-            LOGE("game code: could not start %ls (%lu)", command.c_str(), GetLastError());
+        DWORD flags = CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | BELOW_NORMAL_PRIORITY_CLASS;
+        bool started = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                                                 &job_, sizeof(job_), nullptr, nullptr) &&
+                       CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, flags, nullptr, dir.c_str(),
+                                      &si.StartupInfo, &pi);
+        DWORD error = GetLastError();
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+        if (!started) {
+            LOGE("game code: could not start %ls (%lu)", command.c_str(), error);
             return nullptr;
         }
-        AssignProcessToJobObject(job_, pi.hProcess);
-        ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
         return pi.hProcess;
     }
@@ -283,7 +285,10 @@ bool Translate(std::vector<Target>& targets, Processes& run) {
     for (Target& target : targets) {
         fs::path work = WorkDir(*target.image);
         fs::path xbe = work / target.image->xbe;
-        std::ofstream(xbe, std::ios::binary).write(reinterpret_cast<const char*>(target.xbe.data()), target.xbe.size());
+        std::ofstream output(xbe, std::ios::binary);
+        output.write(reinterpret_cast<const char*>(target.xbe.data()), target.xbe.size());
+        output.close();
+        if (!output) return RecordFailure(L"Could not write the compiler input. Check free disk space.");
         std::wstring command = Quote(CompilerDir() / "xbe_recomp.exe") + L" " + Quote(target.image->config);
         command += L" " + Quote(xbe) + L" " + Quote(work) + L" --xdk " + Quote(CompilerDir() / "xdk");
         HANDLE process = run.Start(command, work);
@@ -389,8 +394,56 @@ bool Link(const Target& target, Processes& run) {
     return true;
 }
 
+std::wstring Blocker(const std::vector<Target>& targets);
+
+// The recovery archive contains only the release toolchain. It remains available
+// even after the player removes the extracted compiler folder.
+bool RestoreCompiler(Processes& run) {
+    auto archive = ExeDir() / "compiler.zip";
+    auto checksum = ExeDir() / "compiler.sha256";
+    if (!fs::exists(archive) && !fs::exists(checksum)) return true; // developer build
+    std::string expected;
+    std::ifstream(checksum) >> expected;
+    if (expected.size() != 64 || remade::Sha256(archive) != expected)
+        return RecordFailure(L"Compiler recovery files are incomplete. Restore compiler.zip and compiler.sha256 from this release.");
+    wchar_t system[MAX_PATH];
+    auto size = GetSystemDirectoryW(system, MAX_PATH);
+    if (!size || size >= MAX_PATH) return RecordFailure(L"Cannot locate the Windows tools.");
+    auto tar = fs::path(system) / "tar.exe";
+    auto scratch = ExeDir() / (L".repair-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+    if (!fs::create_directory(scratch)) return RecordFailure(L"Cannot stage compiler recovery.");
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); }
+    } cleanup{scratch};
+    std::vector<HANDLE> jobs{run.Start(Quote(tar) + L" -xf " + Quote(archive), scratch)};
+    if (!jobs.front()) {
+        LOGR("Game code: Windows tar.exe unavailable, checking manually extracted tools");
+        if (fs::exists(CompilerDir() / "clang.exe")) return true;
+        return RecordFailure(L"Extract compiler.zip beside the game executable, then launch again.");
+    }
+    if (!run.WaitAll(jobs)) return false;
+    if (!Processes::Succeeded(jobs.front()))
+        return RecordFailure(L"Cannot restore compiler files. Check free space and folder permissions.");
+    for (auto& file : fs::recursive_directory_iterator(scratch / "compiler")) {
+        if (!file.is_regular_file()) continue;
+        auto dest = ExeDir() / file.path().lexically_relative(scratch);
+        auto digest = remade::Sha256(file.path());
+        if (digest.empty()) return RecordFailure(L"Cannot read the staged compiler files.");
+        if (digest == remade::Sha256(dest)) continue;
+        fs::create_directories(dest.parent_path());
+        if (!MoveFileExW(file.path().c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return RecordFailure(L"Cannot replace " + dest.filename().wstring() + L". Close other builds and relaunch.");
+    }
+    LOGR("Game code: restored offline compiler package");
+    return true;
+}
+
 bool Build(std::vector<Target>& targets) {
     Processes run;
+    if (!RestoreCompiler(run)) return false;
+    for (Target& target : targets) target.image->config = ConfigFor(target.image->xbe);
+    if (auto reason = Blocker(targets); !reason.empty()) return RecordFailure(reason);
     if (!Translate(targets, run)) return false;
     std::vector<Job> jobs;
     for (const Target& target : targets) AddJobs(*target.image, jobs);
@@ -509,7 +562,7 @@ void PaintChoices(HDC dc, const Layout& l, int unit) {
     RECT label = l.delete_toggle;
     label.left += unit * 3 / 2;
     std::wstring megabytes = std::to_wstring(g_compiler_bytes >> 20);
-    DrawLine(dc, label, L"Delete the compiler files, " + megabytes + L" MB (X)", kText, DT_LEFT);
+    DrawLine(dc, label, L"Remove extracted tools, " + megabytes + L" MB (X)", kText, DT_LEFT);
 }
 
 void Paint(HDC dc, const RECT& client, int unit) {
@@ -706,8 +759,9 @@ void ShowFailure() {
 
 // the build on its own thread, the window on this one; false when it failed, the player stopped it, or chose Exit
 bool BuildWithWindow(std::vector<Target>& targets) {
-    if (std::wstring blocker = Blocker(targets); !blocker.empty()) {
-        MessageBoxW(nullptr, blocker.c_str(), kGame.title, MB_ICONERROR);
+    ULARGE_INTEGER available{};
+    if (GetDiskFreeSpaceExW(ExeDir().c_str(), &available, nullptr, nullptr) && available.QuadPart < kDiskNeeded) {
+        MessageBoxW(nullptr, L"Free at least 1 GB on the game drive to rebuild.", kGame.title, MB_ICONERROR);
         return false;
     }
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);  // no sleep while it works
@@ -715,7 +769,11 @@ bool BuildWithWindow(std::vector<Target>& targets) {
     g_window = OpenWindow();
     bool ok = false;
     std::thread worker([&] {
-        ok = Build(targets);
+        try { ok = Build(targets); }
+        catch (const std::exception& e) {
+            LOGE("Game code: %s", e.what());
+            RecordFailure(L"The rebuild could not finish. Check the game folder and restart.");
+        }
         if (ok) g_progress.stage = Stage::Ready;
         PostMessageW(g_window, kBuildDone, ok, 0);
     });

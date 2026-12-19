@@ -24,10 +24,16 @@ Keep the generated DLL and build identity together. Use a fresh folder for new r
 
 Compile tests/memory.cpp, tests/identity.cpp and tests/maintenance.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
 
-## 1.2 checks
+## 1.3 checks
+
+- Launch with only the packaged compiler archive and checksum. Windows extracts the tools on a rebuild. Interrupt compilation and restart to regenerate all objects. A valid DLL loads without extraction. If both recovery files are lost, restore them from the same release.
+- On startup, the mod report checks the active fe.viv and ig.viv sources against base_hash in the combined pack’s prompts.json. It checks load order and warns if an index comes from another pack. This does not merge archives.
+- Test a changed save and a clean exit. Unchanged bytes should reuse the snapshot even when timestamps change. The maintenance test simulates a failed disk commit and checks that backup rotation is skipped. Link the test with advapi32.
+
+## Runtime checks
 
 - The EXE, Xbox executable and generated DLL must all match the build record. File dates alone never authorize reuse. Linking writes a pending file beside the DLL. A failed replacement restores the previous record when possible. If interrupted, a mismatch forces another build.
-- Save snapshots cover E/UDATA and E/TDATA per instance. Only completed snapshots count toward retention. Startup skips unchanged content and internal relaunches. A crash before the next launch can still lose progress since the previous snapshot.
+- Save snapshots cover E/UDATA and E/TDATA per instance. Only completed snapshots count toward retention. Startup and clean exit skip unchanged content and internal relaunches. A crash can still lose progress since the previous snapshot.
 - The physical pool warning starts at 4 MiB free or a largest block of 2 MiB. It resets after recovery to 6 MiB free and a 3 MiB block. It does not measure usage inside the 96 MiB game heap.
 - Every 600 game frames the log reports cumulative counters. Late means a game frame interval over 1.5 times the target. Loading and pauses count. Overshoot measures the wait past the scheduled midpoint, not monitor display latency.
 - The 60 FPS cap schedules the second presentation 8.33 ms after the first submission starts. Blocking presentation time counts toward that interval. V7 geometry matching is unchanged.
