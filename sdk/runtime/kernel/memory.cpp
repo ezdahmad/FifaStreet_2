@@ -9,6 +9,9 @@
 #include "core/log.h"
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
@@ -74,7 +77,14 @@ bool Init() {
 // page commit map, one byte per 4 KB page
 static std::vector<uint8_t> g_committed(0x100000, 0);
 
+#ifdef FS2_MEMORY_TEST
+static bool fail_commit = false;
+#endif
+
 bool Commit(uint32_t va, uint32_t size) {
+#ifdef FS2_MEMORY_TEST
+    if (fail_commit) return false;
+#endif
     if (!size || InPhysical(va)) return true;
     uint32_t first = va & ~(kPage - 1);
     uint64_t end = (uint64_t(va) + size + kPage - 1) & ~uint64_t(kPage - 1);
@@ -193,6 +203,16 @@ public:
         return it == used_.end() ? 0 : it->second;
     }
 
+    uint32_t Largest(uint32_t lo, uint32_t hi, uint32_t align) const {
+        uint64_t best = 0;
+        for (auto [base, bytes] : free_) {
+            uint64_t start = (uint64_t(std::max(lo, base)) + align - 1) & ~uint64_t(align - 1);
+            uint64_t end = std::min(uint64_t(hi) + 1, uint64_t(base) + bytes);
+            if (end > start) best = std::max(best, end - start);
+        }
+        return uint32_t(best) & ~(kPage - 1);
+    }
+
     uint64_t Used() const {
         uint64_t n = 0;
         for (auto& u : used_) n += u.second;
@@ -230,15 +250,16 @@ static void EnsureRanges() {
     Commit(kKernelDataBase, kKernelDataSize);
 }
 
-void ReserveImage(uint32_t base, uint32_t size) {
+bool ReserveImage(uint32_t base, uint32_t size) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     EnsureRanges();
     uint32_t b = base & ~0xFFFFu;
     uint32_t e = (base + size + 0xFFFF) & ~0xFFFFu;
+    if (!Commit(b, e - b)) return false;
     g_user.Remove(b, e - b);
     Reservation r{e - b, 4, std::vector<uint8_t>((e - b) / kPage, 1)};  // 4 is PAGE_READWRITE
     g_reserved[b] = std::move(r);
-    Commit(b, e - b);
+    return true;
 }
 
 static Reservation* FindReservation(uint32_t addr, uint32_t* start) {
@@ -254,6 +275,8 @@ uint32_t AllocateVirtual(uint32_t& base, uint32_t& size, uint32_t type, uint32_t
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     EnsureRanges();
     if (!size) return 0xC000000D;  // STATUS_INVALID_PARAMETER
+    const uint32_t requested_base = base, requested_size = size;
+    if (uint64_t(base) + size > kUserHigh) return 0xC0000017;
     bool reserve = type & kMemReserve;
     bool commit = type & kMemCommit;
     if (!base && commit) reserve = true;
@@ -281,7 +304,15 @@ uint32_t AllocateVirtual(uint32_t& base, uint32_t& size, uint32_t type, uint32_t
         uint32_t first = base & ~(kPage - 1);
         uint32_t end = (base + size + kPage - 1) & ~(kPage - 1);
         if (end > start + r->size) return 0xC0000018;  // STATUS_CONFLICTING_ADDRESSES
-        Commit(first, end - first);
+        if (!Commit(first, end - first)) {
+            if (reserve) {
+                g_reserved.erase(start);
+                g_user.Release(start, size);
+                base = requested_base;
+                size = requested_size;
+            }
+            return 0xC0000017;
+        }
         for (uint32_t p = first; p < end; p += kPage) r->commit[(p - start) / kPage] = 1;
         base = first;
         size = end - first;
@@ -340,9 +371,23 @@ bool QueryVirtual(uint32_t addr, RegionInfo& out) {
     return true;
 }
 
+static uint32_t g_peak = 0;
+static constexpr uint32_t kPool = kPhysicalSize - kKernelDataSize;
+
+ContiguousStats QueryContiguous() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    EnsureRanges();
+    uint32_t used = uint32_t(g_contig.Used());
+    return {used, kPool - used, g_peak, g_contig.Largest(0, UINT32_MAX, kPage)};
+}
+
 uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint32_t align) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     EnsureRanges();
+    if (size > kPool) {
+        LOGE("memory: %u bytes exceed pool capacity %u", size, kPool);
+        return 0;
+    }
     size = (size + kPage - 1) & ~(kPage - 1);
     if (!size) size = kPage;
     align = std::max<uint32_t>(align, kPage);
@@ -351,11 +396,19 @@ uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint3
     // highest fit first: low memory stays free for requests limited to it (D3D report pages, first 16 MB)
     uint32_t a = g_contig.Alloc(size, align, lo, hi, true);
     if (!a) {
-        LOGE("memory: contiguous allocation of %X bytes failed (%X..%X align %X), %llu KB in use", size, lowest, highest, align,
-             (unsigned long long)(g_contig.Used() >> 10));
+        auto stats = QueryContiguous();
+        LOGE("memory: contiguous request %u bytes (%X..%X align %u) failed, free %u largest eligible %u peak used %u",
+             size, lowest, highest, align, stats.free, g_contig.Largest(lo, hi, align), stats.peak);
         return 0;
     }
-    Commit(a, size);
+    // Physical views were mapped during Init, so no host commit is needed here.
+    uint32_t used = uint32_t(g_contig.Used());
+    g_peak = std::max(g_peak, used);
+    if (size >= (1u << 20)) {
+        auto stats = QueryContiguous();
+        LOGR("memory: pool KiB request %u used %u free %u peak %u largest %u",
+             size >> 10, used >> 10, stats.free >> 10, g_peak >> 10, stats.largest >> 10);
+    }
     std::memset(g_base + a, 0, size);
     return a;
 }
@@ -369,11 +422,15 @@ void FreeContiguous(uint32_t va) {
 uint32_t AllocSystem(uint32_t size, uint32_t align) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     EnsureRanges();
+    if (size > kSystemSize) return 0;
     size = (size + 15) & ~15u;
     if (!size) size = 16;
     uint32_t a = g_system.Alloc(size, std::max<uint32_t>(align, 16), kSystemBase, kSystemBase + kSystemSize - 1, false);
     if (!a) return 0;
-    Commit(a, size);
+    if (!Commit(a, size)) {
+        g_system.Free(a);
+        return 0;
+    }
     std::memset(g_base + a, 0, size);
     return a;
 }
@@ -386,11 +443,15 @@ void FreeSystem(uint32_t va) {
 uint32_t AllocStack(uint32_t size) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     EnsureRanges();
+    if (!size || size > kStackSize - 0x10000) return 0;
     size = (size + 0xFFFF) & ~0xFFFFu;
     // one uncommitted guard page below the stack
     uint32_t a = g_stacks.Alloc(size + 0x10000, 0x10000, kStackBase, kStackBase + kStackSize - 1, false);
     if (!a) return 0;
-    Commit(a + 0x10000, size);
+    if (!Commit(a + 0x10000, size)) {
+        g_stacks.Free(a);
+        return 0;
+    }
     g_stack_tops[a + 0x10000 + size] = a;
     return a + 0x10000 + size;
 }
@@ -433,7 +494,7 @@ Stats Query() {
     s.virtual_committed = uint32_t(vc);
     s.contiguous_used = uint32_t(g_contig.Used() / kPage);
     s.system_used = uint32_t(g_system.Used() / kPage);
-    uint64_t used = vc + s.contiguous_used + s.system_used;
+    uint64_t used = kKernelDataSize / kPage + vc + s.contiguous_used + s.system_used;
     s.available_pages = used >= s.total_pages ? 0 : uint32_t(s.total_pages - used);
     return s;
 }

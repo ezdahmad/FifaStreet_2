@@ -7,7 +7,7 @@ constexpr uint32_t kPage = 0x1000;
 constexpr uint32_t kUserLow = 0x00010000;
 constexpr uint32_t kUserHigh = 0x7FFE0000;
 constexpr uint32_t kContiguousBase = 0x80000000;  // guest VA = kContiguousBase | physical
-constexpr uint32_t kPhysicalSize = 64u << 20;
+constexpr uint32_t kPhysicalSize = 128u << 20;
 constexpr uint32_t kWriteCombineBase = 0xF0000000;
 constexpr uint32_t kKernelDataBase = 0x80000000;   // first physical megabyte holds kernel variables
 constexpr uint32_t kKernelDataSize = 0x00100000;
@@ -33,7 +33,7 @@ struct RegionInfo {
     uint32_t base, alloc_base, alloc_protect, size, state, protect, type;
 };
 bool QueryVirtual(uint32_t addr, RegionInfo& out);
-void ReserveImage(uint32_t base, uint32_t size);
+bool ReserveImage(uint32_t base, uint32_t size);
 
 uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint32_t align);
 void FreeContiguous(uint32_t va);
@@ -47,6 +47,11 @@ void FreeStack(uint32_t top);
 
 uint32_t PhysicalFromVirtual(uint32_t va);
 uint32_t VirtualFromPhysical(uint32_t pa);
+
+struct ContiguousStats {
+    uint32_t used, free, peak, largest;  // bytes excluding the kernel reservation
+};
+ContiguousStats QueryContiguous();
 
 struct Stats {
     uint32_t total_pages, available_pages, virtual_committed, contiguous_used, system_used;

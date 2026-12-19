@@ -426,7 +426,7 @@ KERNEL_EXPORT(327, XeLoadSection, 1) {
     uint32_t refs = R32(sec + 0x18);
     if (refs == 0) {
         uint32_t va = R32(sec + 4), vsize = R32(sec + 8), raw = R32(sec + 12), rsize = R32(sec + 16);
-        mem::Commit(va, vsize);
+        if (!mem::Commit(va, vsize)) return kNoMemory;
         std::memset(HostPtr(va), 0, vsize);
         if (g_image && raw + rsize <= g_image->file.size())
             std::memcpy(HostPtr(va), g_image->file.data() + raw, std::min(rsize, vsize));
@@ -795,6 +795,7 @@ KERNEL_EXPORT(255, PsCreateSystemThreadEx, 10) {
     bool suspended = a[7] & 0xFF;
     uint32_t system = a[9];
     ThreadRef t = CreateThread(stack ? stack : 0x10000, tls, system, start, context, suspended);
+    if (!t) return kNoMemory;
     if (handle_out) W32(handle_out, NewHandle(t));
     if (id_out) W32(id_out, t->id);
     StartThread(t);
@@ -849,6 +850,7 @@ KERNEL_EXPORT(104, KeGetCurrentThread, 0) { return Current()->ethread; }
 
 KERNEL_EXPORT(254, PsCreateSystemThread, 5) {
     ThreadRef t = CreateThread(0x10000, 0, 0, a[2], a[3], false);
+    if (!t) return kNoMemory;
     if (a[0]) W32(a[0], NewHandle(t));
     if (a[1]) W32(a[1], t->id);
     StartThread(t);

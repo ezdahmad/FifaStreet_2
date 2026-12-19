@@ -26,13 +26,21 @@ std::atomic<uint32_t> g_next_id{0x10};
 constexpr uint32_t kKpcrSize = 0x400;
 constexpr uint32_t kEthreadSize = 0x200;
 
-void SetupGuestBlocks(Thread& t, uint32_t stack_size, uint32_t tls_size) {
+bool SetupGuestBlocks(Thread& t, uint32_t stack_size, uint32_t tls_size) {
     stack_size = std::max<uint32_t>(stack_size, 0x10000);
+    if (uint64_t(stack_size) + tls_size + 0x1003 > mem::kStackSize) return false;
     tls_size = (tls_size + 3) & ~3u;
     t.stack_top = mem::AllocStack(stack_size + tls_size + 0x1000);
     t.stack_size = stack_size;
     t.kpcr = mem::AllocSystem(kKpcrSize, 64);
     t.ethread = mem::AllocSystem(kEthreadSize, 64);
+    if (!t.stack_top || !t.kpcr || !t.ethread) {
+        if (t.stack_top) mem::FreeStack(t.stack_top);
+        if (t.kpcr) mem::FreeSystem(t.kpcr);
+        if (t.ethread) mem::FreeSystem(t.ethread);
+        LOGE("memory: guest thread allocation failed for thread %u", t.id);
+        return false;
+    }
     // TLS sits at the top of the stack: StackBase + tls_index * 4 must equal TlsData
     t.tls = t.stack_top - tls_size;
     uint32_t k = t.kpcr;
@@ -51,6 +59,7 @@ void SetupGuestBlocks(Thread& t, uint32_t stack_size, uint32_t tls_size) {
     W32(e + 0x20, t.stack_top - stack_size);    // KTHREAD.StackLimit
     W32(e + 0x28, t.tls);                       // KTHREAD.TlsData
     W32(e + 0x12C, t.id);                       // ETHREAD.UniqueThread
+    return true;
 }
 
 void InitContext(Thread& t, X86Context& ctx) {
@@ -142,7 +151,7 @@ ThreadRef CreateThread(uint32_t stack_size, uint32_t tls_size, uint32_t system_r
                        uint32_t start_context, bool suspended) {
     auto t = std::make_shared<Thread>();
     t->id = g_next_id.fetch_add(4);
-    SetupGuestBlocks(*t, stack_size, tls_size);
+    if (!SetupGuestBlocks(*t, stack_size, tls_size)) return {};
     Bind(t, t->ethread);
     if (suspended) t->suspend = 1;
     std::lock_guard<std::mutex> lock(g_start_lock);
@@ -186,7 +195,7 @@ void StartThread(ThreadRef t) {
 void StartHostThread(const char* name, std::function<void(X86Context&)> fn) {
     auto t = std::make_shared<Thread>();
     t->id = g_next_id.fetch_add(4);
-    SetupGuestBlocks(*t, 0x20000, 0x100);
+    if (!SetupGuestBlocks(*t, 0x20000, 0x100)) return;
     Bind(t, t->ethread);
     std::string n = name;
     Spawn([t, fn, n] {
