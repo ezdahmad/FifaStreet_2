@@ -28,8 +28,7 @@ struct Settings {
                                      // default (27/10: black screens on 120-180 Hz monitors in the GoW with it on)
     uint32_t aniso = 0;              // 0 as the game asks
     bool interp = false;             // frame interpolation: a frame drawn halfway between each two of the game's
-    uint32_t language = 1;           // the console's XC_LANGUAGE: 1 English, 2 Japanese, 3 German, 4 French, 5 Spanish,
-                                     // 6 Italian, 7 Korean, 8 Chinese, 9 Portuguese
+    uint32_t language = 1;           // Xbox XC_LANGUAGE defaults to English.
     uint32_t volume = 100;           // master volume, percent
     std::string upscaler = "off";    // temporal anti-aliasing: off, dlss, fsr, xess
     std::string upscaler_mode = "native";  // native (DLAA / native AA), quality, balanced, performance

@@ -28,12 +28,13 @@ settings.toml
 .local
 
 # this machine's play folder and test files
-/jogar/
+/play/
+/SaveBackups/
 /docs/*.png
 mods/
 port_version.txt
 
-# the upscaling SDKs: scripts/baixar-sdks.ps1 fetches them from their makers
+# the upscaling SDKs: scripts/download-sdks.ps1 fetches them from their makers
 /third_party/dlss/
 /third_party/ffx/
 /third_party/xess/

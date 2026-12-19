@@ -1,7 +1,4 @@
-// The performance meter, the Otavix ports' standard (otavix_osd.c, the same in every port: one line in a window of its
-// own over the game's, sized for 1080 lines whatever the internal resolution). F10 shows or hides it, whatever the
-// options (reports 307, 327: with the launcher's option off it did nothing); OTAVIX_OSD=1 (the launcher's Settings >
-// Performance) shows it from the start:
+// Remade performance overlay. Toggle with F10 or start with FS2_OSD=1.
 //   "FPS 120.0 8.3 ms   CPU 31% 65°C   GPU 40% 60°C   VRAM 1.2/16.0 GB   RAM 15.4/31.9 GB"
 // The frame rate is the runtime's count of presents, the in-between frames included; a temperature Windows does not
 // give is left out.
@@ -20,7 +17,7 @@
 #include <cstdlib>
 
 #include "osd_stats.h"
-#include "otavix_osd.h"
+#include "remade_osd.h"
 
 namespace game {
 
@@ -31,7 +28,7 @@ std::atomic<bool> g_toggled{false};
 
 bool Wanted() {
     static const bool on = [] {
-        const char* v = std::getenv("OTAVIX_OSD");
+        const char* v = std::getenv("FS2_OSD");
         return v && v[0] == '1';
     }();
     return on;
@@ -57,7 +54,7 @@ void OsdUi(double fps) {
     using Clock = std::chrono::steady_clock;
     static const bool started = [] {
         g_shown = Wanted();
-        otx_osd_iniciar();
+        remade_osd_start();
         return true;
     }();
     (void)started;
@@ -66,7 +63,7 @@ void OsdUi(double fps) {
     port::osd::Stats stats = port::osd::Latest(shown);
     if (g_toggled.exchange(false)) {
         last = {};
-        if (!shown) otx_osd_texto(nullptr);
+        if (!shown) remade_osd_text(nullptr);
     }
     auto now = Clock::now();
     if (!shown || now - last < std::chrono::milliseconds(500)) return;
@@ -87,7 +84,7 @@ void OsdUi(double fps) {
     if (stats.ram_used_mb >= 0)
         n += std::snprintf(line + n, sizeof(line) - size_t(n), "   RAM %.1f/%.1f GB", stats.ram_used_mb / 1024.0,
                            stats.ram_total_mb / 1024.0);
-    otx_osd_texto(line);
+    remade_osd_text(line);
 }
 
 }  // namespace game

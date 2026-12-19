@@ -10,7 +10,7 @@ void OsdUi(double fps);
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
     .title = L"FIFA Street 2 Remade",                // window and splash
-    .short_title = L"FIFA Street 2",          // message boxes
+    .short_title = L"FIFA Street 2 Remade",          // message boxes
     .name = L"FIFAStreet2",                   // window classes, crash dumps, handover event
     .log = "fifast2",                         // log file prefix
     .settings = "settings.toml",              // settings file beside the exe

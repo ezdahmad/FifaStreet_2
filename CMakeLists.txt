@@ -1,7 +1,7 @@
 # FIFA Street 2 (original Xbox), statically recompiled
 
 cmake_minimum_required(VERSION 3.25)
-project(fifast2 LANGUAGES C CXX)
+project(fifast2 VERSION 1.2.0 DESCRIPTION "FIFA Street 2 Remade" LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,9 +38,8 @@ endif()
 # target name = GAME_EXE in build.bat, xbe = GAME_XBE
 add_xbe_image(FIFAStreet2 default.xbe game.toml ${GAME_PARTITIONS} game)
 
-# the performance meter (src/common/osd.cpp): the Otavix ports' standard line (otavix_osd.c, C) and the numbers from
-# Windows (osd_stats.cpp)
-target_sources(FIFAStreet2 PRIVATE src/common/otavix_osd.c)
+# Remade performance overlay and Windows counters
+target_sources(FIFAStreet2 PRIVATE src/common/remade_osd.c)
 target_link_libraries(FIFAStreet2 PRIVATE pdh user32 gdi32)
 
 # map of the code DLL: the crash log gives the module offset of a fault, the map names the guest function

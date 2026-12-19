@@ -439,11 +439,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
     if (app::Instance())
         SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
-    // mods: the folders listed in mods/ativos.txt, first wins; OTAVIX_MODS=0 starts the game without them
+    // mods: the folders listed in mods/active.txt, first wins; FS2_MODS=0 starts the game without them
     {
         std::vector<std::string> mods;
-        const char* off = std::getenv("OTAVIX_MODS");
-        std::ifstream list(app::ExeDir() / "mods" / "ativos.txt");
+        const char* off = std::getenv("FS2_MODS");
+        auto list_path = app::ExeDir() / "mods" / "active.txt";
+        std::error_code list_error;
+        if (!std::filesystem::exists(list_path, list_error) && !list_error)
+            list_path = list_path.parent_path() / "ativos.txt";  // Compatibility with existing installations.
+        std::ifstream list(list_path);
         std::string line;
         while (!(off && std::string(off) == "0") && std::getline(list, line)) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();

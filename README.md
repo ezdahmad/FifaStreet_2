@@ -6,7 +6,7 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 
 [Download the latest release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) · [Build from source](REMADE.md)
 
-![Match in the original PC port](docs/partida.jpg)
+![Match preview](docs/match.jpg)
 
 ## What changed
 
@@ -21,7 +21,7 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 ## Play
 
 1. Download the **Remade win64 ZIP** from [Releases](https://github.com/ezdahmad/FifaStreet_2/releases/latest). Extract it into a new writable folder.
-2. Put your **USA Xbox ISO** (English/Spanish) inside **assets**. For extracted games, put **default.xbe** and the **data** folder directly inside **assets**.
+2. Put your **USA Xbox ISO** inside **assets**. For extracted games, put **default.xbe** and the **data** folder directly inside **assets**.
 3. Open **FIFAStreet2.exe**. When the game is ready, press **Enter** or **A**.
 
 The first launch creates **FIFAStreet2.dll** locally. Later launches reuse it. No previous PC port, downloaded game DLL or separate compiler installation is needed.
@@ -37,7 +37,7 @@ fps_cap = 60
 frame_interpolation = true
 ~~~
 
-If you use my HD packs, put them in this order in **mods/ativos.txt**. The first matching file wins.
+If you use my HD packs, put them in this order in **mods/active.txt**. The first matching file wins. Existing mod lists still work if you keep their original filename.
 
 ~~~text
 HD HUD Text 4x
@@ -54,8 +54,8 @@ HD Text 4x
 - **CrashDumps** contains local reports and dumps. Review them before sharing.
 - Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler** available for repairs.
 
-## Credits
+## License
 
-Thanks to [Otavix](https://github.com/otavix010/fifa-street-2-pc) for the PC port and [TGP482](https://github.com/TGP482/XboxXBE-Recomp) for Xbox XBE Recomp. See the [MIT license](LICENSE) and [third-party notices](sdk/THIRD_PARTY.txt).
+See the [MIT license](LICENSE) and [third-party notices](docs/NOTICES.md).
 
 This is an independent fan project with no affiliation to EA or FIFA.

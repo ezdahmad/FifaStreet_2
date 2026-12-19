@@ -9,7 +9,7 @@ Players only need the [standalone release](https://github.com/ezdahmad/FifaStree
 3. Run **build.bat** and **release.bat** from the repository root.
 
 ~~~powershell
-powershell -ExecutionPolicy Bypass -File scripts\baixar-sdks.ps1
+powershell -ExecutionPolicy Bypass -File scripts\download-sdks.ps1
 .\build.bat
 .\release.bat
 ~~~

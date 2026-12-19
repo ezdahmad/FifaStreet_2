@@ -1,6 +1,4 @@
-# Baixa os SDKs de upscaling usados pelo port (DLSS, FidelityFX e XeSS) das fontes oficiais, nas versões testadas,
-# para third_party/. Eles não ficam no repositório: cada um tem a licença do seu fabricante.
-# Uso: powershell -ExecutionPolicy Bypass -File scripts\baixar-sdks.ps1
+# Download the tested graphics SDKs from their official repositories into third_party.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $tp = Join-Path $root 'third_party'
@@ -11,9 +9,9 @@ function Sparse($url, $tag, $dir, $paths) {
     # git writes warnings to stderr, which Windows PowerShell would take for errors: its exit code decides
     $ErrorActionPreference = 'Continue'
     git clone --quiet --depth 1 --branch $tag --filter=blob:none --sparse $url $dir 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "git clone $url ($tag) falhou" }
+    if ($LASTEXITCODE -ne 0) { throw "git clone $url ($tag) failed" }
     git -C $dir sparse-checkout set --no-cone @paths 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "git sparse-checkout em $dir falhou" }
+    if ($LASTEXITCODE -ne 0) { throw "git sparse-checkout in $dir failed" }
 }
 
 try {
@@ -51,7 +49,7 @@ try {
     Copy-Item "$x\inc\xess\*" "$o\include\" -Force
     Copy-Item "$x\bin\libxess.dll" "$o\bin\" -Force
     Copy-Item "$x\LICENSE.txt" "$o\" -Force
-    'SDKs prontos em ' + $tp
+    'SDKs installed in ' + $tp
 } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

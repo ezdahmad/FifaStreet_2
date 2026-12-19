@@ -13,4 +13,4 @@ Check-Value ($id[1] -eq '9c59ced6a2e361ba7130bb0dbfdb9106026574d5') 'Unexpected 
 Check-Value ($id[2] -eq (Get-FileHash -LiteralPath "$folder\FIFAStreet2.dll" -Algorithm SHA1).Hash) 'Generated code changed'
 $running = Select-String -LiteralPath "$folder\logs\fifast2.log" -Pattern 'memory: pool KiB request 98304' -Quiet
 Check-Value $running 'No 96 MiB heap request in current game log'
-Write-Host 'Standalone game identity and 96 MiB heap verified.'
+Write-Host 'FIFA Street 2 Remade verified the standalone build identity and 96 MiB heap.'

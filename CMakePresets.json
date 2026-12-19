@@ -15,11 +15,11 @@
             },
             "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"}
         },
-        {"name": "debug", "displayName": "Debug", "inherits": "base",
+        {"name": "debug", "displayName": "Remade - Debug", "inherits": "base",
          "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug"}},
-        {"name": "release", "displayName": "Release", "inherits": "base",
+        {"name": "release", "displayName": "Remade - Release", "inherits": "base",
          "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}},
-        {"name": "relwithdebinfo", "displayName": "RelWithDebInfo", "inherits": "base",
+        {"name": "relwithdebinfo", "displayName": "Remade - RelWithDebInfo", "inherits": "base",
          "cacheVariables": {"CMAKE_BUILD_TYPE": "RelWithDebInfo"}}
     ],
     "buildPresets": [

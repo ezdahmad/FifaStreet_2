@@ -197,21 +197,16 @@ bool FindGame(GameFiles& game) {
     std::wstring other_title = XbeTitle(other.xbe);
     LOGR("Game: %s is titled \"%ls\"", other_name.string().c_str(), other_title.c_str());
     if (!other_title.empty() && !SameTitle(other_title, kGame.title)) {
-        std::wstring text = L"Esta imagem é de outro jogo: " + other_title + L", não " + kGame.title + L".\n\n" +
-                            other_name.filename().wstring() + L"\n\nNo Otavix Launcher, escolha a imagem do disco de " +
-                            kGame.title + L" (.iso).\n\nThis image is another game: " + other_title + L", not " +
-                            kGame.title + L". In the Otavix Launcher, pick the " + kGame.title + L" disc image (.iso).";
+        std::wstring text = other_name.filename().wstring() + L" contains " + other_title +
+                            L".\n\nPlace your USA Xbox disc image of FIFA Street 2 in assets.";
         MessageBoxW(nullptr, text.c_str(), kGame.short_title, MB_ICONERROR);
         return false;
     }
     const std::wstring region = XbeRegion(other.xbe);
     LOGR("Game: %s is for %ls", other_name.string().c_str(), region.c_str());
     std::wstring where = region.empty() ? L"" : L" (" + region + L")";
-    std::wstring text = other_name.filename().wstring() + L"\n\nEsta é outra versão do jogo" + where +
-                        L", diferente da usada neste port (" + kGame.release + L"), e o mais provável é que ele "
-                        L"feche. Abrir mesmo assim?\n\nThis is a different release of the game" + where +
-                        L" than this build was made from (" + kGame.release + L"), and will most likely crash. Start it "
-                        L"anyway?";
+    std::wstring text = other_name.filename().wstring() + L" is a different release" + where +
+                        L". This build expects " + kGame.release + L" and may crash. Start anyway?";
     if (MessageBoxW(nullptr, text.c_str(), kGame.short_title, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return false;
     game = std::move(other);
     kernel::MountDisc(std::move(other_disc));

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "GAME_TITLE=FIFA Street 2"
+set "GAME_TITLE=FIFA Street 2 Remade"
 set "GAME_XBE=default.xbe"
 set "GAME_EXE=FIFAStreet2"
 title %GAME_TITLE% - Build

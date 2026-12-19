@@ -26,10 +26,10 @@ def package(stage, output):
         for p in (stage / 'compiler').glob(pattern.removeprefix('compiler/')):
             if p.is_file():
                 include(p.relative_to(stage).as_posix(), p)
-    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/partida.jpg', 'sdk/THIRD_PARTY.txt'):
+    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/match.jpg', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
         include(name, ROOT / name)
     include('INSTALL.txt', ROOT / 'scripts/release/INSTALL.txt')
-    licenses = stage / 'licenses' if (stage / 'licenses').is_dir() else stage / 'licencas'
+    licenses = stage / 'licenses'
     for name in ('NVIDIA-DLSS.txt', 'AMD-FidelityFX.md', 'Intel-XeSS.txt', 'XboxXBERecomp.txt',
                  'Zydis.txt', 'Zycore.txt'):
         include('licenses/' + name, licenses / name)

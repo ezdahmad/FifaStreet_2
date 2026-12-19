@@ -1,4 +1,4 @@
-# Recompiler input for default.xbe, written by xbe_symbols
+# FIFA Street 2 Remade | USA Xbox executable and recompiler settings
 
 [xbe]
 remade = true  # compile the 96 MiB heap and logical XFN atlas coordinates
