@@ -37,10 +37,9 @@ fps_cap = 60
 frame_interpolation = true
 ~~~
 
-If you use my HD packs, put them in this order in **mods/active.txt**. The first matching file wins. Existing mod lists still work if you keep their original filename.
+If you use my HD packs, put them in this order in **mods/active.txt**. HD Text 4x includes the standard and widescreen HUD fonts. The first matching file wins. Existing mod lists still work if you keep their original filename.
 
 ~~~text
-HD HUD Text 4x
 HD HUD Textures 2x
 HD Menu Textures 2x
 HD Text 4x
@@ -48,7 +47,7 @@ HD Text 4x
 
 ## Backups and troubleshooting (1.3)
 
-- **SaveBackups/hdd** keeps up to five snapshots. The game checks for changed saves at startup and on a clean exit. Failed writes skip the exit backup. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot’s **E** folder into **hdd**.
+- **SaveBackups/hdd** keeps up to five snapshots. The game checks for changed saves at startup and on a clean exit. Failed writes skip the exit backup. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot's **E** folder into **hdd**.
 - **logs/mod-conflicts.txt** shows which mod wins for each shared file. It also checks combined button archives against the active source packs recorded in **prompts.json**. Rebuild the combined pack if its source changed.
 - **logs/fifast2.log** records frame timing and warns when physical memory runs low.
 - **CrashDumps** contains local reports and dumps. Review them before sharing.
