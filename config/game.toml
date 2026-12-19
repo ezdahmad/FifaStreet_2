@@ -14,6 +14,11 @@ library = "FIFAStreet2.dll"  # <exe>.dll, which the executable delay loads
 # extra entry points
 [functions]
 
+# Install the built-in menu row before APT resolves movie offsets.
+[[hook]]
+at = 0x1623A8
+call = "FifaMainMenu"
+
 # APT dispatches FSCommand URLs here after checking the prefix.
 [[hook]]
 at = 0x1DD84B

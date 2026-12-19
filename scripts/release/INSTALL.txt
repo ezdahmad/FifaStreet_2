@@ -1,4 +1,4 @@
-FIFA Street 2 Remade 1.4.0 by Mark Ezdahmad
+FIFA Street 2 Remade 1.4.1 by Mark Ezdahmad
 Windows x64 | Standalone
 
 1. Extract the whole ZIP to a new writable folder with at least 1 GB free.
@@ -10,8 +10,6 @@ compiler.sha256 beside the EXE for automatic offline repairs. No previous PC por
 
 For extracted games, put default.xbe and the data folder inside assets.
 Optional HD font and texture mods are separate. See README.md for the order.
-
-Exit to Desktop needs the updated HD HUD Textures 2x menu. See README.md for the optional patch.
 
 See LICENSE and licenses/ for third-party notices.
 https://github.com/ezdahmad/FifaStreet_2

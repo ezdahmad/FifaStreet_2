@@ -8,7 +8,7 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 
 ![Main menu with Exit to Desktop selected](docs/main-menu.png)
 
-*Exit to Desktop with the updated HD HUD Textures 2x menu.*
+*Exit to Desktop is built in. HD mods are optional.*
 
 ## What changed
 
@@ -22,13 +22,11 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 
 ## Play
 
-1. Download the **Remade win64 ZIP** from [Releases](https://github.com/ezdahmad/FifaStreet_2/releases/latest). Extract it into a new writable folder.
-2. Put your **USA Xbox ISO** inside **assets**. For extracted games, put **default.xbe** and the **data** folder directly inside **assets**.
-3. Open **FIFAStreet2.exe**. When the game is ready, press **Enter** or **A**.
+1. Extract the [Windows ZIP](https://github.com/ezdahmad/FifaStreet_2/releases/latest) into a writable folder with 1 GB free.
+2. Put your **USA Xbox ISO** in **assets**.
+3. Run **FIFAStreet2.exe**. Press **Enter** or **A** when ready.
 
-The Windows release includes the compiler in **compiler.zip**. The first launch creates **FIFAStreet2.dll** locally. Later launches reuse it. No previous PC port, downloaded game DLL or separate compiler installation is needed.
-
-Keep at least 1 GB free for compilation. If you already use an older version, keep it as a backup. You can bring over your **hdd** saves and optional **mods** after your first successful launch.
+The first launch builds the game locally. Keep **compiler.zip** and **compiler.sha256** in the folder for automatic repairs.
 
 ## My settings
 
@@ -46,20 +44,6 @@ HD HUD Textures 2x
 HD Menu Textures 2x
 HD Text 4x
 ~~~
-
-## Exit to Desktop (1.4)
-
-With the updated HD HUD Textures 2x mod enabled, select **Exit to Desktop** below Radio Stations. It exits immediately and runs the normal save backup check. If you already see the row, no patch is needed.
-
-For an older six-row **HD HUD Textures 2x** pack, close the game. With Python 3.11 or newer installed, run this from the game folder in PowerShell.
-
-~~~powershell
-py scripts\exit_menu.py "mods\HD HUD Textures 2x\data\aptanims\fe.viv" menu-update
-~~~
-
-Back up **fe.viv** and **fe.bh** from that same mod folder, then replace both with the files in **menu-update**. Repeat after rebuilding the combined HUD archive. The unmodified Xbox menu retains its six rows.
-
-![Match preview](docs/match.jpg)
 
 ## Backups and troubleshooting (1.3)
 

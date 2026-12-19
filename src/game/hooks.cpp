@@ -16,6 +16,63 @@
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
 
+#include "app/app.h"
+#include <cstring>
+
+// At 0x1623A8 the archive lookup returned the constants, before APT relocates
+// the movie. Recognize the stock and 4x USA layouts and constants. Different
+// texture sheets are fine, and a seven-row mod is left alone.
+void FifaMainMenu(X86Context& ctx, uint8_t* base) {
+    const uint32_t big = X86_MEM32(ctx.esp);
+    if (!big || !ctx.eax) return;
+    auto* archive = base + big;
+    if (std::memcmp(archive + 24, "f_MAIN_i_0100.apt", 18)) return;
+    if (ctx.eax - big != 0x2E00 || X86_MEM32(big+16) != 0x80000000 ||
+        X86_MEM32(big+20) != 0x422D0000 || X86_MEM32(big+46) != 0x19080000) return;
+    auto* a = archive + 0x80;
+    auto* c = base + ctx.eax;
+    const auto movie = app::Sha1({a, a + 0x2D42});
+    if ((movie != "01b5ea844e1aad2e03d57b0d6471ac50555b1438" &&  // original
+         movie != "8cb10602d02987d2203a4cb38af728b781efee45") || // 4x font transforms
+        app::Sha1({c, c + 0x819}) != "72f57d2b621fe9e10792357226de8f587eb8cbf3") return;
+    auto put = [a](unsigned offset, auto value) {
+        static_assert(sizeof(value) == 4);
+        std::memcpy(a + offset, &value, 4);
+    };
+    a[0x201C] = 7;
+    put(0xD00, 1.14f);  // stretch the paper down from its top edge
+    put(0xD08, -21.f);
+    put(0xFC4, 142.f);
+    put(0xFC8, 379.f);
+
+    // Share duplicate property strings to fit the new action and label
+    // without growing the archive or moving the other menu resources.
+    for (unsigned p : {0x2A0C, 0x2A28}) {
+        put(p, 0x2C94);
+        put(p+8, 0x2CA0);
+        put(p+16, 0x2CA4);
+    }
+    put(0x2A54, 0x2CA4);
+    put(0x2A68, 0x2C80);
+    std::memcpy(a + 0x2C80, "Exit to Desktop", 16);
+    constexpr char url[] = "FSCommand:RemadeExitToDesktop";
+    std::memcpy(a + 0x2C38, url, sizeof(url));
+
+    // Move the following frame action to free 32 aligned bytes. Extend
+    // TriggerButton's confirm path with an APT GetURL2 for slot six.
+    std::memcpy(a + 0x2C14, a + 0x22A4, 32);
+    put(0xC88, 0x2C14);
+    constexpr uint8_t branch[] = {
+        0xAE,6, 0xB5,6, 0x49,0x12, 0x9D,0, 16,0,0,0, // other slots use Click
+        0xA1,0,0,0, 0x38,0x2C,0,0, 0x70,0x9A, 0x99,0, 30,0,0,0
+    };
+    std::memmove(a + 0x2170 + sizeof(branch), a + 0x2170, 0x22A4 - 0x2170);
+    std::memcpy(a + 0x2170, branch, sizeof(branch));
+    put(0x2144, 0x3Eu + unsigned(sizeof(branch)));
+    put(0x216C, 0x1Eu + unsigned(sizeof(branch)));
+    LOGR("Main menu: built-in Exit to Desktop ready");
+}
+
 // The menu movie sends this command only on confirmation of its final row.
 // Match the complete, terminated URL and leave all other commands to the game.
 void FifaMenuCommand(X86Context& ctx, uint8_t* base) {
