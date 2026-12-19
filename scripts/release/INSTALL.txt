@@ -1,0 +1,16 @@
+FIFA Street 2 Remade 1.0.0 by Mark Ezdahmad
+Windows x64 | Requires the v1.0.19 PC port and your own game
+
+1. Launch the original port once to generate FIFAStreet2.dll, then close it.
+2. Make a separate copy of the working game folder.
+3. Extract this ZIP outside the game folder. Copy your FIFAStreet2.dll beside Prepare.cmd.
+4. Run Prepare.cmd. Copy BOTH files from Ready into the separate game copy.
+5. Launch FIFAStreet2.exe in that copy. Keep the original game as your backup.
+
+For 120 FPS set fps_cap = 60 and frame_interpolation = true in settings.toml.
+For 4x text keep your 4x font mods enabled. No game data or mods are included.
+If upgrading a previous Remade test, use a fresh copy without an old FIFAStreet2.build-id.
+Keep the new .build-id with the matching files when moving the game.
+
+Based on Otavix's FIFA Street 2 PC port and Xbox XBE Recomp.
+https://github.com/ezdahmad/FifaStreet_2

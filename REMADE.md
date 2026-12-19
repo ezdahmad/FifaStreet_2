@@ -1,6 +1,6 @@
 # FIFA Street 2 Remade
 
-This repository tracks [Otavix's port](https://github.com/otavix010/fifa-street-2-pc) from commit 41295d8. The upstream license and documentation are preserved. Bring your own game files, generated DLL and mods.
+This repository tracks [Otavix's port](https://github.com/otavix010/fifa-street-2-pc) from commit 41295d8. The upstream license is preserved. See the original repository for its full documentation. Bring your own game files, generated DLL and mods.
 
 ## Build the Remade pair
 
