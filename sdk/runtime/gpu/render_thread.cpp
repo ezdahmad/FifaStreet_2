@@ -31,6 +31,8 @@
 #include "core/log.h"
 #include "core/health.h"
 #include "gpu/backend.h"
+#include "gpu/shaders.h"
+#include "gpu/texture.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -536,6 +538,21 @@ private:
             if (a[i] != b[i] && std::isfinite(a[i]) && std::isfinite(b[i])) a[i] = 0.5f*a[i]+0.5f*b[i];
     }
 
+    // Barra Beach reuses a yellow banner at several posts. Culling can pair
+    // different posts for one frame. Keep the current draw on a large jump.
+    static bool BarraBannerJump(const State& s, uint32_t count, const DrawSnap& previous) {
+        if (count != 54 || !s.textures[0]) return false;
+        TextureDesc t;
+        if (!Describe(s.textures[0], t) || t.width != 32 || t.height != 32 || t.format != 0xB ||
+            t.data < mem::kContiguousBase || t.data > mem::kContiguousBase + mem::kPhysicalSize - 128 ||
+            Hash(kernel::HostPtr(t.data), 128) != 0x0B50F2FC70C0FD95ull) return false;
+
+        for (size_t r = 0; r < s.vsc.size(); ++r)
+            for (size_t j = 0; j < 4; ++j)
+                if (std::fabs(s.vsc[r][j] - previous.vsc[r][j]) > 25.f) return true;
+        return false;
+    }
+
     // the frame's draws again, each halfway to its match in the frame before
     std::unordered_set<uint32_t> shadowShaders_;
     unsigned shadow_count_=0, camera_draws_=0, extra_draws_=0, camera_cuts_=0, secondary_=0;
@@ -656,6 +673,7 @@ private:
                             if (x.mesh && x.mesh==prior.mesh) {prev=&prior;used[it->second]=1;}
                         }
                     }
+                    if (prev && BarraBannerJump(rs, c.c, *prev)) prev = nullptr;
                     const bool world=di<snaps_.size() && isCamera(snaps_[di],0);
                     const bool second=di<snaps_.size() && isCamera(snaps_[di],96);
                     Matrix plane{},last{};

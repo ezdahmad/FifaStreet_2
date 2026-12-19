@@ -1,4 +1,4 @@
-FIFA Street 2 Remade 1.5.1 by Mark Ezdahmad
+FIFA Street 2 Remade 1.5.2 by Mark Ezdahmad
 Windows x64 | Standalone
 
 1. Extract the whole ZIP to a new writable folder with at least 1 GB free.
