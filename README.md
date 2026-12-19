@@ -8,13 +8,13 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 
 ![Main menu with Exit to Desktop selected](docs/main-menu.png)
 
-*Exit to Desktop is built in. HD mods are optional.*
+*4× text and Exit to Desktop are built in. HD textures are optional.*
 
 ## What changed
 
 | Feature | Remade |
 | --- | --- |
-| Text | 4× rendering with the HD font mods |
+| Text | 4× menus, overlays and HUD fonts |
 | Motion | V7 interpolation reduces shadow flicker and keeps the player circle clear |
 | Memory | 128 MiB of guest memory with a 96 MiB game heap |
 | Saves | Automatic backups of the last five changed save sets |
@@ -37,12 +37,11 @@ fps_cap = 60
 frame_interpolation = true
 ~~~
 
-If you use my HD packs, put them in this order in **mods/active.txt**. HD Text 4x includes the standard and widescreen HUD fonts. The first matching file wins. Existing mod lists still work if you keep their original filename.
+Keep **resources** beside the EXE. You can remove **HD Text 4x** from **mods/active.txt**. If you use the optional HD texture packs, list them in this order.
 
 ~~~text
 HD HUD Textures 2x
 HD Menu Textures 2x
-HD Text 4x
 ~~~
 
 ## Backups and troubleshooting (1.3)

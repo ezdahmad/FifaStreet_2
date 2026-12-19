@@ -19,13 +19,53 @@
 #include "app/app.h"
 #include <cstring>
 
+namespace {
+#include "text_layouts.inc"
+
+// At this point the game has located the APT and its constant pool, but
+// the movie's pointers are still relative. Only edit known stock layouts.
+// Texture mods with 4x text baked in must never receive a second pass.
+void ApplyTextScale(uint8_t* archive, uint32_t constants) {
+    auto readBE = [](const uint8_t* p) {
+        return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+    };
+    if (std::memcmp(archive, "BIGF", 4) != 0) return;
+    const auto offset = readBE(archive + 16), size = readBE(archive + 20);
+    if ((offset != 128 && offset != 256) || constants < offset || size > constants - offset) return;
+    auto* movie = archive + offset;
+    std::string id;
+    for (auto& layout : kTextLayouts) {
+        if (layout.size > size) break;
+        if (layout.size != size) continue;
+        if (id.empty()) id = app::Sha1({movie, movie + size});
+        if (id != layout.hash) continue;
+        // Increase raster sizes and compensate the placement matrices in
+        // logical units. The known floats are normal and exactly scalable.
+        for (auto* p = kTextEdits + layout.start; *p; ++p) {
+            auto* field = movie + std::abs(*p);
+            float value;
+            std::memcpy(&value, field, 4);
+            value *= *p > 0 ? 4.f : 0.25f;
+            std::memcpy(field, &value, 4);
+        }
+        // CommonComponents sets four scale percentages in its script.
+        if (id == "f7c807d997dc7c7cb6224e04f4aa4f2bdaeface3")
+            for (auto pos : {0x113AA, 0x113B3, 0x113BC, 0x11466}) movie[pos] = 25;
+        static std::atomic<unsigned> logged{0};
+        if (logged.fetch_add(1) < 12) LOGR("Text: 4x %.64s", archive + 24);
+        return;
+    }
+}
+} // namespace
+
 // At 0x1623A8 the archive lookup returned the constants, before APT relocates
 // the movie. Recognize the stock and 4x USA layouts and constants. Different
 // texture sheets are fine, and a seven-row mod is left alone.
 void FifaMainMenu(X86Context& ctx, uint8_t* base) {
     const uint32_t big = X86_MEM32(ctx.esp);
-    if (!big || !ctx.eax) return;
+    if (!big || ctx.eax <= big) return;
     auto* archive = base + big;
+    ApplyTextScale(archive, ctx.eax - big);
     if (std::memcmp(archive + 24, "f_MAIN_i_0100.apt", 18)) return;
     if (ctx.eax - big != 0x2E00 || X86_MEM32(big+16) != 0x80000000 ||
         X86_MEM32(big+20) != 0x422D0000 || X86_MEM32(big+46) != 0x19080000) return;

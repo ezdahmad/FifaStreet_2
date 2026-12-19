@@ -12,6 +12,7 @@
 #include <fstream>
 #include <map>
 
+#include "app/app.h"
 #include "kernel/disc.h"
 #include "kernel/kernel.h"
 #include "kernel/exports.h"
@@ -327,6 +328,19 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
                 return {m.string()};
             }
         }
+    // Explicit mods still win. Only the two HUD atlases have built-in replacements.
+    if (best->first == kCdRom && parts.size() == 3 && Upper(parts[0]) == "DATA" && Upper(parts[1]) == "HUD") {
+        const auto name = Upper(parts[2]);
+        if (name == "FONTS.BIG" || name == "WIDESCRN.BIG") {
+            const auto path = app::ExeDir() / "resources" / "fonts" /
+                              (name == "FONTS.BIG" ? "fonts.big" : "widescrn.big");
+            std::error_code ec;
+            if (fs::is_regular_file(path, ec)) {
+                LOGR("Text: built-in 4x HUD %s", name.c_str());
+                return {path.string()};
+            }
+        }
+    }
     if (best->first == kCdRom)
         if (const Disc* disc = MountedDisc()) return {{}, true, disc->Find(parts)};
     return {MatchCase(best->second, parts).string()};

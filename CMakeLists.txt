@@ -38,6 +38,12 @@ endif()
 # target name = GAME_EXE in build.bat, xbe = GAME_XBE
 add_xbe_image(FIFAStreet2 default.xbe game.toml ${GAME_PARTITIONS} game)
 
+# Copy the built-in standard and widescreen HUD fonts alongside local builds.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/resources/fonts")
+foreach(font fonts.big widescrn.big)
+    configure_file("resources/fonts/${font}" "resources/fonts/${font}" COPYONLY)
+endforeach()
+
 # Remade performance overlay and Windows counters
 target_sources(FIFAStreet2 PRIVATE src/common/remade_osd.c)
 target_link_libraries(FIFAStreet2 PRIVATE pdh user32 gdi32)

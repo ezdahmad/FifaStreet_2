@@ -27,7 +27,7 @@ Compile tests/memory.cpp, tests/identity.cpp and tests/maintenance.cpp separatel
 ## 1.3 checks
 
 - Launch with only the packaged compiler archive and checksum. Windows extracts the tools on a rebuild. Interrupt compilation and restart to regenerate all objects. A valid DLL loads without extraction. If both recovery files are lost, restore them from the same release.
-- On startup, the mod report checks the active fe.viv and ig.viv sources against base_hash in the combined pack�s prompts.json. It checks load order and warns if an index comes from another pack. This does not merge archives.
+- On startup, the mod report checks the active fe.viv and ig.viv sources against base_hash in the combined pack's prompts.json. It checks load order and warns if an index comes from another pack. This does not merge archives.
 - Test a changed save and a clean exit. Unchanged bytes should reuse the snapshot even when timestamps change. The maintenance test simulates a failed disk commit and checks that backup rotation is skipped. Link the test with advapi32.
 
 ## Runtime checks
@@ -43,7 +43,7 @@ Compile tests/memory.cpp, tests/identity.cpp and tests/maintenance.cpp separatel
 - The runtime provides 128 MiB of guest physical memory. The DLL requests 96 MiB, leaving at most 31 MiB after the kernel reservation. Large allocations log current, free, peak and largest contiguous sizes in KiB. Guest available pages include other memory categories.
 - V7 interpolates marker geometry and projected shadows and avoids using the same previous draw twice. Use 60 base FPS with frame interpolation on. Test sprinting, Gamebreaker and goals in Marseille. Check Trick Book, Controls and match exit with the 4× fonts enabled.
 - The first enabled mod still wins. Check the game log for conflicting fe and ig archives. Keep the merged HUD pack above the packs it incorporates. Rebuild it after changing those packs. The runtime reports overrides and mismatched index providers without combining archives.
-- The 4× renderer needs the local 4× font mods. Textures stay at their installed resolution. The game DLL, Xbox files, HD mods and saves stay local.
+- The runtime scales recognized stock APT layouts in memory. The two HUD atlases ship in resources/fonts. Explicit mod files take priority. The generated game DLL, ISO, optional texture mods and saves stay local.
 
 ## Pull upstream changes
 

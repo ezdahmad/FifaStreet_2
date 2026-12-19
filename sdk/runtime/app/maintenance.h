@@ -166,6 +166,12 @@ inline unsigned CheckSources(const std::vector<std::string>& dirs, std::ostream&
                 if (candidate.filename() == name) { base = candidate; break; }
                 if (base.empty()) base = candidate;
             }
+            // Older combined HUD packs recorded the now built-in text pack.
+            if (base.empty() && file == "ig.viv" && name == "HD Text 4x" &&
+                expected == "9b3fc1f23488a23ed7f6f92e60212f9604e102634d7a022c03c2bc85b79c90db") {
+                out << "OK ig.viv includes the 4x text layout\n";
+                continue;
+            }
             if (base.empty()) { warn("source inactive or missing: " + Utf8(name)); continue; }
             auto actual = remade::Sha256(base / relative);
             if (actual.empty()) warn("cannot read " + Utf8(base.filename()));
