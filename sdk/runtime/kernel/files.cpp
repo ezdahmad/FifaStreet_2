@@ -215,9 +215,26 @@ std::vector<fs::path> g_mods;  // under g_links_lock
 void MountMods(const std::vector<std::string>& dirs) {
     std::lock_guard<std::mutex> lock(g_links_lock);
     g_mods.clear();
+    std::map<std::string, std::string> providers;
     for (const std::string& d : dirs) {
         g_mods.push_back(fs::u8path(d));
         LOGI("files: mod %s", d.c_str());
+        // UI archives are whole-file overrides. Report conflicts without
+        // changing the declared order or combining unrelated archive versions.
+        for (const char* name : {"fe.viv", "fe.bh", "ig.viv", "ig.bh"}) {
+            std::error_code ec;
+            auto path = MatchCase(g_mods.back(), {"data", "aptanims", name});
+            if (!fs::is_regular_file(path, ec)) continue;
+            auto [it, first] = providers.emplace(name, d);
+            if (!first) LOGR("mods: %s selected from %s, overriding %s", name, it->second.c_str(), d.c_str());
+        }
+    }
+    for (const char* stem : {"fe", "ig"}) {
+        auto viv = providers.find(std::string(stem) + ".viv");
+        auto bh = providers.find(std::string(stem) + ".bh");
+        if ((viv == providers.end()) != (bh == providers.end()) ||
+            (viv != providers.end() && bh != providers.end() && viv->second != bh->second))
+            LOGR("mods: warning, %s.viv and %s.bh have different providers", stem, stem);
     }
 }
 
