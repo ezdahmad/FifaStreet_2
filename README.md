@@ -6,7 +6,9 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 
 [Download the latest release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) · [Build from source](REMADE.md)
 
-![Match preview](docs/match.jpg)
+![Main menu with Exit to Desktop selected](docs/main-menu.png)
+
+*Preview of the upcoming Exit to Desktop option.*
 
 ## What changed
 
@@ -44,6 +46,8 @@ HD HUD Textures 2x
 HD Menu Textures 2x
 HD Text 4x
 ~~~
+
+![Match preview](docs/match.jpg)
 
 ## Backups and troubleshooting (1.3)
 
