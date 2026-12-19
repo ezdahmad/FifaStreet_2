@@ -80,6 +80,13 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
             continue;
         }
         Line("\t// " + F("%08X ", va) + Text(va, in, ops));
+        // These operands were checked against the original instructions in main.cpp.
+        // XFN logical inverse dimensions keep text layout independent of atlas scale.
+        if (an_.cfg.remade) {
+            if (va == 0x18F8C6) ops[1].imm.value.u = 96u << 20;
+            if (va == 0x1A1C75) ops[1].mem.disp.value = 0x40;
+            if (va == 0x1A1C82) ops[1].mem.disp.value = 0x44;
+        }
         uint32_t next_body = i + 1 < body.size() ? body[i + 1] : 0;
         EmitInsn(va, in, ops, next_body);
         if (!an_.cfg.hooks.empty()) EmitHooks(va, true);

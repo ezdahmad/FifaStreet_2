@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <string_view>
 #include <thread>
@@ -626,6 +627,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case kBuildDone:
             if (!wp) {
                 CloseWindowWith(hwnd, false);  // failed or stopped; ready stays up for the player's pick
+                return 0;
+            }
+            if (std::getenv("FS2_START_AFTER_BUILD")) {
+                CloseWindowWith(hwnd, true);
                 return 0;
             }
             g_compiler_bytes = CompilerBytes();

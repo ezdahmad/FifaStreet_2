@@ -2,7 +2,7 @@
 
 **By [Mark Ezdahmad](https://github.com/ezdahmad)** · Windows 10/11 x64 · Based on the v1.0.19 PC port
 
-I built Remade to keep the original fonts sharp at 4K and make matches feel smooth at 120 FPS. It also gives HD mods more room in memory.
+I built Remade to keep the original fonts sharp at 4K and make matches feel smooth at 120 FPS. The standalone edition builds the game code on your PC from your own Xbox copy.
 
 [Download the latest release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) · [Build from source](REMADE.md)
 
@@ -19,19 +19,17 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 
 ## Play
 
-You need your own Xbox copy of FIFA Street 2 and a working v1.0.19 PC installation. Launch the port once to generate **FIFAStreet2.dll**, then close it. Keep your original installation as a backup.
+1. Download **FifaStreet2-Remade-1.1.0-win64.zip** from [Releases](https://github.com/ezdahmad/FifaStreet_2/releases/latest). Extract it into a new writable folder.
+2. Put your **USA Xbox ISO** (English/Spanish) inside **assets**. For extracted games, put **default.xbe** and the **data** folder directly inside **assets**.
+3. Open **FIFAStreet2.exe**. When the game is ready, press **Enter** or **A**.
 
-1. Make a separate copy of your working game folder.
-2. Download **FifaStreet2-Remade-1.0.0-win64.zip** from [Releases](https://github.com/ezdahmad/FifaStreet_2/releases/latest) and extract it outside the game folder.
-3. Copy **FIFAStreet2.dll** into the extracted folder beside **Prepare.cmd**. Double-click **Prepare.cmd**.
-4. Copy both files from **Ready** into your separate game folder and replace the existing pair.
-5. Start **FIFAStreet2.exe** from that copy.
+The first launch creates **FIFAStreet2.dll** locally. Later launches reuse it. No previous PC port, downloaded game DLL or separate compiler installation is needed.
 
-The ZIP contains the runtime and setup tools. Your DLL stays on your PC. Game files, saves, fonts and texture packs are separate.
+Keep at least 1 GB free for compilation. If you already use an older version, keep it as a backup. You can bring over your **hdd** saves and optional **mods** after your first successful launch.
 
 ## My settings
 
-For a 120 Hz display, set these two lines in **settings.toml** and keep the game running at its original speed.
+The Windows release targets 120 FPS by default. The game runs at 60 FPS and renders one extra frame between each pair. To change this, edit **settings.toml**.
 
 ~~~toml
 fps_cap = 60

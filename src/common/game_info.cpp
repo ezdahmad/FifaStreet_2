@@ -9,13 +9,13 @@ void OsdUi(double fps);
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
-    .title = L"FIFA Street 2",                // window and splash
+    .title = L"FIFA Street 2 Remade",                // window and splash
     .short_title = L"FIFA Street 2",          // message boxes
     .name = L"FIFAStreet2",                   // window classes, crash dumps, handover event
     .log = "fifast2",                         // log file prefix
     .settings = "settings.toml",              // settings file beside the exe
     .splash = L"splash",                      // optional splash.png or splash.bmp beside the exe
-    .missing = L"Coloque o jogo na pasta assets: a imagem do disco (.iso), ou o default.xbe com a pasta data ao lado.",
+    .missing = L"Put your Xbox disc image (.iso) or default.xbe and the data folder in assets.",
     .release = L"USA, NTSC-U",               // the disc the xbe came from: the message about another release
     .images = {{"default.xbe", "FIFAStreet2"}},  // each recompiled xbe and its exe, for title launches
     .options = {},                            // game settings kept in the settings file

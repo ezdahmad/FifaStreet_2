@@ -1,6 +1,7 @@
 # Recompiler input for default.xbe, written by xbe_symbols
 
 [xbe]
+remade = true  # compile the 96 MiB heap and logical XFN atlas coordinates
 path = "assets/default.xbe"
 title = 0x45410085
 entry = 0x24D8BE

@@ -1,104 +1,60 @@
-"""Build the checked-out Remade runtime using the local v1.0.19 tool kit."""
-import hashlib
-import os
-import shutil
-import struct
-import subprocess
-import sys
-import tempfile
-import zipfile
-from concurrent.futures import ThreadPoolExecutor
+"""Create an offline Windows release from a clean runtime staging directory."""
 from pathlib import Path
+import hashlib
+import sys
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-STOCK = 'd8d9c2cdc2e932e53a1729c660367cf90ce95f3e9db2e150ddb65b47f3bf5be5'
-REMADE = '2eeae9b89faeed8d903a61f649ffa590c4b69e45ca7364dca5f0fda3af14a21c'
+NAME = 'FifaStreet2-Remade-1.1.0-win64.zip'
 
 
-def game_dll(data):
-    """Only accept the known stock, text-only, 48 MiB and Remade variants."""
-    digest = hashlib.sha256(data).hexdigest()
-    if digest == REMADE:
-        return data
-    if digest == STOCK:
-        old = bytes.fromhex('448d427c468b0407448987f85b3400448d4278468b0407448987fc5b3400')
-        new = bytes.fromhex('448d4240468b0407448987f85b3400448d4244468b0407448987fc5b3400')
-        data = data.replace(old, new)
-    elif digest not in {
-        '3514e6c53adfb40d163d34714325b013e99b3140835b7ef8546af71ed0da85e1',
-        '5d16b49cf4dde174b1eae2179fb53d5f498dea20d30ac68bd813b19f632e0235',
-    }:
-        raise ValueError('Unrecognized DLL. Review the new release before building.')
-    result = data[:0x5f4c0f] + struct.pack('<I', 96 << 20) + data[0x5f4c13:]
-    if hashlib.sha256(result).hexdigest() != REMADE:
-        raise ValueError('Unexpected 4x text or heap patch result.')
-    return result
+def package(stage, output):
+    files = {}
 
+    def include(name, source):
+        if not source.is_file() or not source.stat().st_size:
+            raise FileNotFoundError(source)
+        files[name] = source
 
-def build(support, dll):
-    patched = game_dll(dll.read_bytes())
-    tools = support / 'bin'
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        with zipfile.ZipFile(support / 'kit.zip') as kit:
-            for entry in kit.infolist():
-                if not entry.filename.startswith(('sdk/runtime/', 'src/')):
-                    kit.extract(entry, work)
-        for folder in ('sdk/runtime', 'src', 'tests'):
-            shutil.copytree(ROOT / folder, work / folder, dirs_exist_ok=True)
-
-        def run(*args):
-            subprocess.run(args, cwd=work, check=True)
-
-        includes = ('src sdk/runtime inc/gen inc/dlss/include inc/ffx/api/include '
-                    'inc/ffx/upscalers/include inc/xess/include imgui-src tomlplusplus-src/include '
-                    'inc/clang inc/vc inc/ucrt inc/shared inc/um inc/winrt').split()
-        flags = ('--target=x86_64-pc-windows-msvc -nostdinc -DFIFAStreet2_EXPORTS -DUNICODE '
-                 '-D_CRT_SECURE_NO_WARNINGS -D_UNICODE -march=x86-64-v2 -O3 -DNDEBUG -D_DLL '
-                 '-D_MT -Xclang --dependent-lib=msvcrt -fno-strict-aliasing').split()
-        for folder in includes:
-            flags += ['-isystem', folder]
-
-        def compile_one(source):
-            obj = source.replace('/', '_') + '.obj'
-            extra = ['-std=gnu++20'] if source.endswith('.cpp') else []
-            if source.endswith('/input.cpp'):
-                extra.append('-Isdl3-src/include')
-            run(tools/'clang.exe', *flags, *extra, '-c', source, '-o', obj)
-            return obj
-
-        linker = tools/'lld-link.exe'
-        for name in ('memory', 'identity'):
-            test = compile_one('tests/' + name + '.cpp')
-            run(linker, '/machine:x64', '/subsystem:console', '/libpath:lib', '/out:' + name + '.exe',
-                test, 'lib/kernel32.lib', 'lib/oldnames.lib')
-            run(work/(name + '.exe'))
-        patterns = ['sdk/runtime/*/*.cpp', 'src/*/*.cpp', 'imgui-src/**/*.cpp',
-                    'image.cpp', 'src/common/otavix_osd.c']
-        sources = [p.relative_to(work).as_posix() for pat in patterns for p in sorted(work.glob(pat))]
-        with ThreadPoolExecutor(max_workers=min(os.cpu_count() or 2, 8)) as pool:
-            objs = list(pool.map(compile_one, sources))
-        libs = ('SDL3-static d3d12 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp '
-                'winmm dwmapi ws2_32 code delayimp pdh user32 gdi32 nvsdk_ngx_d kernel32 imm32 '
-                'oleaut32 version uuid advapi32 setupapi shell32 dinput8 winspool comdlg32 oldnames').split()
-        run(linker, '/machine:x64', '/subsystem:windows', '/delayload:FIFAStreet2.dll',
-            '/manifest:embed', '/version:0.0', '/libpath:lib', '/out:FIFAStreet2.exe',
-            *objs, *['lib/' + lib + '.lib' for lib in libs])
-        exe = (work/'FIFAStreet2.exe').read_bytes()
-        if not all(marker in exe for marker in (b'V7 projected:', b'circle-test:', b'memory: pool KiB')):
-            raise RuntimeError('Missing Remade runtime features')
-        output = ROOT/'build'
-        output.mkdir(exist_ok=True)
-        dest = Path(tempfile.mkdtemp(prefix='Remade-', dir=output))
-        (dest/'FIFAStreet2.exe').write_bytes(exe)
-        result = dest/'FIFAStreet2.dll'
-        result.write_bytes(patched)
-        stamp = (dest/'FIFAStreet2.exe').stat().st_mtime + 2
-        os.utime(result, (stamp, stamp))
-        print('Verified build', dest)
+    for name in ('FIFAStreet2.exe', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll',
+                 'nvngx_dlss.dll', 'libxess.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll',
+                 'compiler/FIFAStreet2.lib', 'compiler/clang.exe', 'compiler/lld-link.exe',
+                 'compiler/xbe_recomp.exe', 'compiler/LLVM-LICENSE.txt', 'compiler/msvcp140.dll',
+                 'compiler/vcruntime140.dll', 'compiler/vcruntime140_1.dll', 'compiler/config/game.toml'):
+        include(name, stage / name)
+    for pattern in ('compiler/include/cpu/*.h', 'compiler/include/freestanding/*', 'compiler/xdk/*/layout.toml'):
+        for p in (stage / 'compiler').glob(pattern.removeprefix('compiler/')):
+            if p.is_file():
+                include(p.relative_to(stage).as_posix(), p)
+    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/partida.jpg', 'sdk/THIRD_PARTY.txt'):
+        include(name, ROOT / name)
+    include('INSTALL.txt', ROOT / 'scripts/release/INSTALL.txt')
+    licenses = stage / 'licenses' if (stage / 'licenses').is_dir() else stage / 'licencas'
+    for name in ('NVIDIA-DLSS.txt', 'AMD-FidelityFX.md', 'Intel-XeSS.txt', 'XboxXBERecomp.txt',
+                 'Zydis.txt', 'Zycore.txt'):
+        include('licenses/' + name, licenses / name)
+    if files['compiler/config/game.toml'].read_bytes() != (ROOT / 'config/game.toml').read_bytes():
+        raise ValueError('Compiler configuration is stale')
+    if b'Remade: compiling 96 MiB' not in files['compiler/xbe_recomp.exe'].read_bytes():
+        raise ValueError('Rebuild the Remade compiler')
+    if not {'compiler/include/cpu/x86_ops.h', 'compiler/include/cpu/x86_context.h',
+            'compiler/include/freestanding/cstdint', 'compiler/xdk/5849/layout.toml'} <= files.keys():
+        raise ValueError('Missing compiler headers or XDK layout')
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / NAME
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for name, src in sorted(files.items()):
+            if name.lower().endswith(('.iso', '.xbe', 'fifastreet2.dll', '.raw', '.obj')):
+                raise ValueError(name)
+            archive.write(src, name)
+        archive.writestr('settings.toml', 'fps_cap = 60\nframe_interpolation = true\n')
+        archive.writestr('assets/README.txt', 'Place your own USA Xbox disc image (.iso) here, or default.xbe with its data folder.\n')
+    with zipfile.ZipFile(path) as archive:
+        if archive.testzip() is not None or len(archive.namelist()) != len(files) + 2:
+            raise ValueError('ZIP verification failed')
+    with path.open('rb') as f:
+        print(path, hashlib.file_digest(f, 'sha256').hexdigest())
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
-        sys.exit('Usage: remade.py <portable builder Support folder> <v1.0.19 DLL>')
-    build(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    package(Path(sys.argv[1]).resolve(), ROOT / 'build')

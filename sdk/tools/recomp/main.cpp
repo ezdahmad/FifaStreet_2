@@ -78,6 +78,7 @@ static bool LoadConfig(const fs::path& path, Config& cfg, const fs::path& xdk_di
             if (auto s = i.value<std::string>())
                 if (!LoadConfig(dir / *s, cfg, xdk_dir)) return false;
     if (auto v = t["xbe"]["path"].value<std::string>()) cfg.xbe_path = *v;
+    if (auto v = t["xbe"]["remade"].value<bool>()) cfg.remade = *v;
     if (auto v = t["xbe"]["title"].value<int64_t>()) cfg.title = uint32_t(*v);
     if (auto v = t["xbe"]["entry"].value<int64_t>()) cfg.entry = uint32_t(*v);
     if (auto a = t["xbe"]["trace"].as_array())
@@ -244,6 +245,29 @@ int main(int argc, char** argv) {
     Analysis an(img, cfg);
     an.Run();
     if (!CheckOverrides(an)) return 1;
+    if (cfg.remade) {
+        // Only translate the known US layout. Never modify the source image.
+        auto matches = [&](uint32_t va, bool heap, uint32_t expected) {
+            ZydisDecodedInstruction in{};
+            ZydisDecodedOperand op[ZYDIS_MAX_OPERAND_COUNT]{};
+            if (!an.InsnAt(va) || !an.Decode(va, in, op) || in.operand_count_visible != 2) return false;
+            const auto& field = op[heap ? 0 : 1];
+            if (field.type != ZYDIS_OPERAND_TYPE_MEMORY || field.size != 32 ||
+                field.mem.index != ZYDIS_REGISTER_NONE || field.mem.disp.value != expected) return false;
+            if (heap)
+                return in.mnemonic == ZYDIS_MNEMONIC_MOV && field.mem.base == ZYDIS_REGISTER_ESP &&
+                       op[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && op[1].imm.value.u == (40u << 20);
+            return in.mnemonic == ZYDIS_MNEMONIC_MOVSS && field.mem.base == ZYDIS_REGISTER_ESI &&
+                   op[0].type == ZYDIS_OPERAND_TYPE_REGISTER && op[0].reg.value == ZYDIS_REGISTER_XMM0;
+        };
+        if (img.title_id != 0x45410085 || img.entry != 0x24D8BE ||
+            !matches(0x18F8C6, true, 4) || !matches(0x1A1C75, false, 0x7C) ||
+            !matches(0x1A1C82, false, 0x78)) {
+            std::fprintf(stderr, "Remade: unsupported heap or XFN layout, expected the US Xbox release.\n");
+            return 1;
+        }
+        std::fprintf(stderr, "Remade: compiling 96 MiB heap and logical XFN coordinates\n");
+    }
     fs::create_directories(out_dir);
     CodeGen gen(an, out_dir);
     return gen.Run() ? 0 : 1;

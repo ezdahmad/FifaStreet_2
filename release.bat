@@ -16,7 +16,7 @@ del /q "%GAME_EXE%.zip" "%GAME_EXE%-linux-x64.zip" 2>nul
 rem only the runtime DLLs the executables import; xbe_recomp.exe needs its own copy, Windows only looks beside the
 rem exe it starts
 del /q "%OUT%\compiler\*.dll" 2>nul
-for %%f in (msvcp140 vcruntime140) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
+for %%f in (msvcp140 vcruntime140 vcruntime140_1) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
 rem the package, gathered in one folder: the exe, the compiler folder without its work folder (no game code goes in
 rem the zip, the first start builds it), an empty assets folder for the game, the upscalers and every licence
 set "P=%OUT%\pacote"
@@ -33,10 +33,16 @@ copy /y third_party\dlss\LICENSE.txt "%P%\licencas\NVIDIA-DLSS.txt" >nul
 copy /y third_party\xess\LICENSE.txt "%P%\licencas\Intel-XeSS.txt" >nul
 copy /y third_party\ffx\readme.md "%P%\licencas\AMD-FidelityFX.md" >nul
 copy /y sdk\LICENSE "%P%\licencas\XboxXBERecomp.txt" >nul || exit /b 1
+copy /y "%OUT%\_deps\zydis-src\LICENSE" "%P%\licencas\Zydis.txt" >nul || exit /b 1
+copy /y "%OUT%\_deps\zydis-src\dependencies\zycore\LICENSE" "%P%\licencas\Zycore.txt" >nul || exit /b 1
+py -3 scripts\remade.py "%P%" || exit /b 1
+copy /y scripts\release\INSTALL.txt "%P%\" >nul || exit /b 1
+echo Put your own USA Xbox disc image here.> "%P%\assets\README.txt"
+> "%P%\settings.toml" echo fps_cap = 60
+>> "%P%\settings.toml" echo frame_interpolation = true
 copy /y docs\REFERENCIAS.md "%P%\" >nul || exit /b 1
 rem on Linux/SteamOS the launcher runs "bash jogar.sh", which opens the same exe through Proton
 copy /y scripts\linux\jogar.sh "%P%\" >nul || exit /b 1
-echo Coloque aqui a sua copia do jogo: a imagem .iso do disco ou os arquivos extraidos.> "%P%\assets\LEIA-ME.txt"
 rem Windows' own tar (libarchive) writes zip
 "%SystemRoot%\System32\tar.exe" -a -c -f "%GAME_EXE%.zip" -C "%P%" * || exit /b 1
 rem the same zip under a second name: the launcher on Linux only takes a release asset with "linux" in its name
