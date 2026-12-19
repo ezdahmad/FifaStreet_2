@@ -112,7 +112,6 @@ std::vector<Image> Images() {
 
 fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
 fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll"); }
-fs::path StampFile(const Image& image) { return WorkDir(image) / "built.txt"; }
 std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
 fs::path CompileLog() { return ExeDir() / "logs" / "compile.log"; }
 
@@ -130,27 +129,7 @@ struct Target {
     std::string stamp;
 };
 
-// a DLL serves the executable it was linked against and the xbe it was translated from
-bool StampFor(const Image& image, const std::vector<uint8_t>& xbe, std::string& stamp) {
-    WIN32_FILE_ATTRIBUTE_DATA exe{};
-    fs::path path = ExeDir() / (image.exe + L".exe");
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &exe)) return false;
-    uint64_t size = (uint64_t(exe.nFileSizeHigh) << 32) | exe.nFileSizeLow;
-    uint64_t time = (uint64_t(exe.ftLastWriteTime.dwHighDateTime) << 32) | exe.ftLastWriteTime.dwLowDateTime;
-    stamp = std::to_string(size) + " " + std::to_string(time) + " " + Sha1(xbe);
-    return true;
-}
-
-// build.bat's DLL has no stamp: it is current when newer than the executable it was linked against
-bool Current(const Target& target) {
-    std::error_code ec;
-    fs::file_time_type built = fs::last_write_time(CodeDll(*target.image), ec);
-    if (ec) return false;
-    std::ifstream f(StampFile(*target.image));
-    if (!f) return built > fs::last_write_time(ExeDir() / (target.image->exe + L".exe"), ec);
-    std::string line;
-    return std::getline(f, line) && line == target.stamp;
-}
+#include "build_identity.inc"
 
 // an image's xbe from the game in assets: the extracted file, else the mounted disc image
 bool ReadXbe(const GameFiles& game, const char* name, std::vector<uint8_t>& out) {
@@ -167,18 +146,20 @@ bool ReadXbe(const GameFiles& game, const char* name, std::vector<uint8_t>& out)
     return disc && disc->Load(name, out);
 }
 
-std::vector<Target> StaleTargets(const GameFiles& game, const std::vector<Image>& images) {
-    std::vector<Target> stale;
+bool StaleTargets(const GameFiles& game, const std::vector<Image>& images, std::vector<Target>& stale) {
     for (const Image& image : images) {
         Target target{&image};
         if (!ReadXbe(game, image.xbe.c_str(), target.xbe)) {
             LOGR("Game code: no %s in the game files, %ls is not built", image.xbe.c_str(), image.exe.c_str());
             continue;
         }
-        if (!StampFor(image, target.xbe, target.stamp) || Current(target)) continue;
+        if (!StampFor(image, target.xbe, target.stamp)) {
+            return RecordFailure(L"Could not read the game executable.");
+        }
+        if (Current(target)) continue;
         stale.push_back(std::move(target));
     }
-    return stale;
+    return true;
 }
 
 // a source to compile and the object it makes
@@ -396,7 +377,7 @@ bool Link(const Target& target, Processes& run) {
         std::wstring hint = L" If the game is already running, close it, then start it again.";
         return RecordFailure(L"Linking " + dll + L" failed." + hint);
     }
-    std::ofstream(StampFile(image)) << target.stamp << "\n";
+    if (!SaveIdentity(target)) return RecordFailure(L"Could not record the linked DLL identity.");
     return true;
 }
 
@@ -745,11 +726,13 @@ bool PrepareGameCode(const GameFiles& game) {
     HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
     WaitForSingleObject(lock, INFINITE);
     std::vector<Image> images = Images();
-    std::vector<Target> stale = StaleTargets(game, images);
+    std::vector<Target> stale;
+    bool ready = StaleTargets(game, images, stale);
     for (const Target& target : stale) LOGR("Game code: building %ls.dll", target.image->exe.c_str());
-    bool built = stale.empty() || BuildWithWindow(stale);
+    bool built = ready && (stale.empty() || BuildWithWindow(stale));
     ReleaseMutex(lock);
     CloseHandle(lock);
+    if (!ready) ShowFailure();
     if (!built) return false;
     for (const Image& image : images)
         if (image.xbe == IMAGE_XBE && dispatch::Load(CodeDll(image))) return true;

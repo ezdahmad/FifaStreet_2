@@ -219,6 +219,18 @@ void StampExecutable(const std::vector<uint8_t>& rgba, int w, int h) {
         ok = ok && UpdateResourceW(update, RT_GROUP_ICON, MAKEINTRESOURCEW(1), 0x0409, group.data(), DWORD(group.size()));
         ok = EndUpdateResourceW(update, !ok) && ok;
     }
+    // Icon resources do not change the code linked against the game DLL.
+    // Keep the original build time for the legacy first-run freshness check.
+    if (ok) {
+        WIN32_FILE_ATTRIBUTE_DATA original{};
+        if (GetFileAttributesExW(exe.c_str(), GetFileExInfoStandard, &original)) {
+            HANDLE file = CreateFileW(fresh.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
+                SetFileTime(file, nullptr, nullptr, &original.ftLastWriteTime);
+                CloseHandle(file);
+            }
+        }
+    }
     if (ok && MoveFileExW(exe.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         if (MoveFileExW(fresh.c_str(), exe.c_str(), 0)) return;  // the icon is in; the old file goes at the next start
         MoveFileExW(aside.c_str(), exe.c_str(), 0);

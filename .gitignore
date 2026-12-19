@@ -37,3 +37,9 @@ port_version.txt
 /third_party/dlss/
 /third_party/ffx/
 /third_party/xess/
+
+# Local game code and runtime cache
+/*.dll
+/*.build-id
+/*.build-id.tmp
+/flash-captures/
