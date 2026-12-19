@@ -481,6 +481,72 @@ public:
     void SetGamma(const uint8_t* ramp) override;
     void ClearReport() override { counted_.clear(); }
     bool BeginReplay(const Surface& front) override;
+    // Keep only the game render, before presentation. Never read the desktop.
+    struct TraceSlot {
+        ComPtr<ID3D12Resource> rb;
+        uint64_t fence=0,seq=0;
+        uint32_t type=0;
+    };
+    ComPtr<ID3D12Resource> trace_down_;
+    TraceSlot trace_[8];
+    struct Picture {
+        uint64_t seq;
+        uint32_t type;
+        uint32_t pad;
+        uint8_t bgra[384*216*4];
+    };
+    std::vector<Picture> history_;
+    uint64_t trace_seq_=0, stored_=0;
+    bool pressed_=false;
+    unsigned trace_count_=0;
+    void TracePicture(Target& t,const char* kind) {
+        static const bool on=std::getenv("FS2_TRACE_FLASH")!=nullptr;
+        if (!on) return;
+        constexpr unsigned w=384,h=216,N=360;
+        if (history_.empty()) history_.resize(N);
+        auto& slot=trace_[trace_seq_%8];
+        if (!slot.rb) {
+            D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
+            auto desc=BufferDesc(w*h*4);
+            if (FAILED(dev_->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&slot.rb)))) return;
+        }
+        if (slot.fence) {
+            if (slot.fence>fence_->GetCompletedValue()) return;
+            void* p=nullptr;
+            if (FAILED(slot.rb->Map(0,nullptr,&p))) return;
+            auto& pic=history_[stored_++%N];
+            pic.seq=slot.seq;pic.type=slot.type;
+            std::memcpy(pic.bgra,p,sizeof(pic.bgra));
+            D3D12_RANGE none{0,0};slot.rb->Unmap(0,&none);slot.fence=0;
+        }
+        bool key=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
+        static bool automatic=std::getenv("FS2_TRACE_AUTO")!=nullptr;
+        bool save=(key&&!pressed_&&stored_) || (automatic && stored_>=3600 && stored_%N==0 && trace_count_<8);
+        pressed_=key;
+        if (save && trace_count_<12) {
+            auto dir=app::ExeDir()/"flash-captures";std::error_code ec;
+            std::filesystem::create_directories(dir,ec);
+            auto path=dir/(std::to_string(GetCurrentProcessId())+"-"+std::to_string(stored_)+".raw");
+            if (auto f=_wfopen(path.c_str(),L"wb")) {
+                bool ok=true;
+                for (uint64_t i=stored_>N?stored_-N:0;i<stored_;++i)
+                    if (std::fwrite(&history_[i%N],sizeof(Picture),1,f)!=1) {ok=false;break;}
+                if(std::fclose(f)) ok=false;
+                ++trace_count_;
+                LOGR("flash capture %u, end %llu, success %u",trace_count_,(unsigned long long)stored_,unsigned(ok));
+            }
+        }
+        auto down=Shrink(t.res.Get(),t.state,t.fmt,w,h,{.into=trace_down_.Get(),.mul=t.range});
+        if (!down) return;
+        trace_down_=down;
+        D3D12_TEXTURE_COPY_LOCATION dl{slot.rb.Get(),D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+        dl.PlacedFootprint.Footprint={DXGI_FORMAT_B8G8R8A8_UNORM,w,h,1,w*4};
+        D3D12_TEXTURE_COPY_LOCATION sl{down.Get(),D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+        cl_->CopyTextureRegion(&dl,0,0,0,&sl,nullptr);
+        slot.seq=trace_seq_++;slot.type=!std::strcmp(kind,"interp")?1:(!std::strcmp(kind,"real")?2:0);
+        slot.fence=fence_value_+1;
+    }
+
     void DumpPresented(Target& t, const char* kind);  // FS2_INTERP_DUMP=N: the pictures of presents N to N+7
     void EndReplay() override {
         replay_ = false;
@@ -807,6 +873,10 @@ private:
         D3D12_INDEX_BUFFER_VIEW ibv{};
     };
     std::vector<GeoRec> geo_log_;
+    struct Marker { std::vector<uint8_t> bytes; uint32_t stride, offset; bool screen; uint32_t used=0; };
+    std::unordered_map<size_t,Marker> markers_, prior_markers_;
+    uint32_t marker_seen_=0, marker_blended_=0;
+    void MarkerMotion(const State& s, const Assembled& a);
     size_t geo_cur_ = 0;         // the draw being made: its index in geo_log_
     uint64_t ring_resets_ = 0;   // Submit(true) rewound the upload ring
     uint64_t frame_resets_ = 0;  // ring_resets_ when this frame began
@@ -2581,6 +2651,78 @@ void D3D12Backend::UploadVertexBuffers(const Assembled& a) {
     }
 }
 
+void D3D12Backend::MarkerMotion(const State& s, const Assembled& a) {
+    if (geo_cur_ >= geo_log_.size()) return;
+    if (!replay_) {
+        bool marker=false;
+        for (auto tex:s.textures) {
+            TextureDesc t;
+            if (!tex || !Describe(tex,t) || t.width!=512 || t.height!=256 || t.format!=0x0b) continue;
+            if (t.data < mem::kContiguousBase || t.data > mem::kContiguousBase+mem::kPhysicalSize-131072) continue;
+            if (kernel::R32(t.data+3072)==0xd2c9c9b6 && kernel::R32(t.data+8192)==0x4f002c00) {marker=true;break;}
+        }
+        if (!marker) return;
+        auto el=a.elements[0];
+        if (marker_seen_++==0 && diag::Perf()) LOGI("circle layout: buffers=%u format=%u vertices=%u shader=%x",a.buffer_count,unsigned(el.format),a.vertex_count,s.vs_handle);
+        if (a.buffer_count!=1 || el.buffer!=0 || (el.format!=DXGI_FORMAT_R32G32B32_FLOAT && el.format!=DXGI_FORMAT_R32G32B32A32_FLOAT)) return;
+        auto& v=a.buffers[0];
+        if (!v.src || !v.bytes || v.bytes>16384 || v.stride<unsigned(el.offset)+12 || v.bytes%v.stride) return;
+        markers_[geo_cur_]=Marker{{v.src,v.src+v.bytes},v.stride,el.offset,a.pretransformed};
+        return;
+    }
+    if (a.buffer_count!=1) return;
+    auto now=markers_.find(geo_cur_);
+    if (now==markers_.end()) return;
+    auto& x=now->second;
+    auto& rec=geo_log_[geo_cur_];
+    if (!rec.valid || rec.vb_count!=1 || rec.vbv[0].SizeInBytes!=x.bytes.size() ||
+        x.bytes.size()%(4*x.stride) || x.bytes.size()/x.stride>64) return;
+    auto mid=x.bytes;
+    auto xyz=[](const Marker& m,size_t i,int j) {
+        float p; std::memcpy(&p,m.bytes.data()+i*m.stride+m.offset+4*j,4); return p;
+    };
+    bool moved=false;
+    for (size_t i=0;i<x.bytes.size()/x.stride;i+=4) {
+        float span=0;
+        for(int j=0;j<(x.screen?2:3);++j)
+            for(int l=1;l<4;++l) span=std::max(span,std::fabs(xyz(x,i+l,j)-xyz(x,i,j)));
+        if (!std::isfinite(span) || span<0.00001f) continue;
+        Marker* best=nullptr; size_t pick=0; float score=1e30f;
+        for (auto& pair: prior_markers_) {
+            auto& y=pair.second;
+            if (x.stride!=y.stride || x.offset!=y.offset || x.screen!=y.screen ||
+                y.bytes.size()%(4*y.stride) || y.bytes.size()/y.stride>64) continue;
+            for (size_t k=0;k<y.bytes.size()/y.stride;k+=4) {
+                if (y.used&(1u<<(k/4))) continue;
+                float cost=0; bool valid=true;
+                for (int j=0;j<(x.screen?2:3);j++) {
+                    float base=xyz(y,k,j)-xyz(x,i,j);
+                    for (int l=0;l<4;l++) {
+                        float delta=xyz(y,k+l,j)-xyz(x,i+l,j);
+                        if (!std::isfinite(delta) || std::fabs(delta)>(.55f*span) ||
+                            std::fabs(delta-base)>(.25f*span)) valid=false;
+                        cost+=delta*delta+4*(delta-base)*(delta-base);
+                    }
+                }
+                if (valid && cost<score) {best=&y;pick=k;score=cost;}
+            }
+        }
+        if (!best) continue;
+        best->used|=1u<<(pick/4);
+        if (score<1e-10f) continue;
+        for (int j=0;j<(x.screen?2:3);j++) for (int l=0;l<4;l++) {
+            float p=xyz(x,i+l,j)*.5f+xyz(*best,pick+l,j)*.5f;
+            std::memcpy(mid.data()+(i+l)*x.stride+x.offset+4*j,&p,4);
+        }
+        moved=true;
+    }
+    if (!moved) return;
+    Alloc vb=Upload(uint32_t(mid.size()),16);
+    std::memcpy(vb.cpu,mid.data(),mid.size());
+    rec.vbv[0].BufferLocation=vb.gpu;
+    marker_blended_++;
+}
+
 void D3D12Backend::DrawGeometry(const Assembled& a) {
     GeoRec* rec = geo_cur_ < geo_log_.size() ? &geo_log_[geo_cur_] : nullptr;
     // a replayed draw takes the geometry its first run uploaded: guest memory may hold the next frame's by now
@@ -2757,6 +2899,19 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
 
     // geometry, counted while the title runs a visibility test
     uint32_t query = BeginCountedDraw(s);
+
+    if (diag::Perf() && s.vsc[3][3]==1 && s.vsc[163][3]==1 && s.vs_handle) {
+        static uint64_t seq=~uint64_t(0);
+        static std::unordered_set<uint32_t> seen;
+        if(seq!=trace_seq_){seen.clear();seq=trace_seq_;}
+        if(seen.insert(s.vs_handle).second && (s.vsc[169][0]==1 || trace_seq_%30<2)){
+            LOGI("V7 draw %llu vs %x depth %u/%x stencil %u/%x ref %u c169 %.3f c168w %.3f clip %.6f %.6f %.6f %.6f",
+                (unsigned long long)seq,s.vs_handle,s.rs[kRsZEnable],SimpleState(s,kMZFunc),s.rs[kRsStencilEnable],SimpleState(s,kMStencilFunc),SimpleState(s,kMStencilRef),
+                s.vsc[169][0],s.vsc[168][3],s.vsc[164][3],s.vsc[165][3],s.vsc[166][3],s.vsc[167][3]);
+        }
+    }
+
+    if (app::Get().interp) MarkerMotion(s,a);
     DrawGeometry(a);
     EndCountedDraw(query);
 }
@@ -3152,6 +3307,13 @@ void D3D12Backend::ResetFrame() {
     f.srv = 0;
     cl_->Reset(f.alloc.Get(), nullptr);
     Begin();
+    if (!geo_log_.empty()) {
+        prior_markers_.swap(markers_); markers_.clear();
+        if (frame_ % 120 < 2 && diag::Perf()) {
+            LOGI("circle-test: %u identified, %u geometry midpoints", marker_seen_, marker_blended_);
+            marker_seen_=marker_blended_=0;
+        }
+    }
     geo_log_.clear();
     frame_resets_ = ring_resets_;
     NextJitter();
@@ -3459,6 +3621,7 @@ bool D3D12Backend::BeginReplay(const Surface& front) {
 }
 
 void D3D12Backend::DumpPresented(Target& t, const char* kind) {
+    TracePicture(t,kind);
     // FS2_INTERP_DUMP=seconds after start: the next 8 presented pictures
     static const double at = [] {
         const char* v = std::getenv("FS2_INTERP_DUMP");
@@ -3467,7 +3630,7 @@ void D3D12Backend::DumpPresented(Target& t, const char* kind) {
     static const auto start = std::chrono::steady_clock::now();
     bool interp = !std::strcmp(kind, "interp");
     replay_dumped_ = false;
-    if (at < 0 || std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < at || dump_n_ >= 8)
+    if (at < 0 || std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < at || dump_n_ >= 24)
         return;
     uint64_t n = dump_n_++;
     std::error_code ec;

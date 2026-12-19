@@ -431,7 +431,7 @@ private:
     // what a draw had that the replay moves halfway: vertex shader constants, matrices, pixel shader constants
     static constexpr int kLerpTransforms[] = {2, 3, 16, 17, 18, 19, 256};  // view, projection, texture 0-3, world
     struct DrawSnap : PrevDraw {
-        uint64_t sig = 0;
+        uint64_t sig = 0; uint32_t mesh=0,shader=0;
         std::array<std::array<float, 4>, 16> psc;
     };
 
@@ -444,7 +444,7 @@ private:
         };
         mix(c.a);
         mix(c.b);
-        mix(c.c);
+        mix(c.c); mix(c.d);
         mix(s.vs_handle);
         mix(s.ps ? s.ps->handle : 0);
         for (uint32_t t : s.textures) mix(t ? kernel::R32(t + 4) : 0);
@@ -490,7 +490,7 @@ private:
 
     // the draw of the frame before this one is: same signature near the same place, the closest constants
     // cursor: where the last match put this frame's draws in the frame before, offset from the draw's own index
-    const DrawSnap* Match(const DrawSnap& cur, size_t index, ptrdiff_t& offset) const {
+    const DrawSnap* Match(const DrawSnap& cur, size_t index, ptrdiff_t& offset, std::vector<uint8_t>* used = nullptr) const {
         constexpr ptrdiff_t kBack = 16, kAhead = 32, kNear = 3;
         ptrdiff_t center = ptrdiff_t(index) + offset;
         size_t from = size_t(std::max<ptrdiff_t>(0, center - kBack));
@@ -500,35 +500,142 @@ private:
         size_t best_k = 0;
         for (size_t k = from; k < to; k++) {
             const DrawSnap& p = prev_snaps_[k];
-            if (p.sig != cur.sig) continue;
+            if (p.sig != cur.sig || (used && (*used)[k])) continue;
             float d = 0;
             for (size_t r = 0; r < p.vsc.size(); r++)
                 for (int i = 0; i < 4; i++) d += std::fabs(p.vsc[r][i] - cur.vsc[r][i]);
             // away from where the draw order puts it, only an identical draw (nothing to move): a lookalike elsewhere on
             // the screen would pull it halfway there (the editor's selection box matched the tab's, the same sprite,
             // and the in-between pictures showed it between the two)
-            if (d > 0 && std::abs(ptrdiff_t(k) - center) > kNear) continue;
+            if (used) {
+                // Fixed-function objects can have identical shader registers but different world matrices.
+                for (int t : {0,1,6}) for (int j=0;j<16;j++)
+                    d += std::fabs(p.tf[t][j]-cur.tf[t][j]);
+                if (!std::isfinite(d)) continue;
+            }
+            auto distance = std::abs(ptrdiff_t(k) - center);
+            if (d > 0 && distance > kNear) continue;
+            if (used && best && d == best_d && distance < std::abs(ptrdiff_t(best_k)-center)) best_k=k, best=&p;
             if (!best || d < best_d) {
                 best = &p;
                 best_d = d;
                 best_k = k;
             }
         }
-        if (best) offset = ptrdiff_t(best_k) - ptrdiff_t(index);
+        if (best) {
+            if (used) (*used)[best_k]=1;
+            if (!used || std::abs(ptrdiff_t(best_k)-center)<=kNear)
+                offset = ptrdiff_t(best_k) - ptrdiff_t(index);
+        }
         return best;
     }
 
     static void Lerp(float* a, const float* b, size_t n) {
         for (size_t i = 0; i < n; i++)
-            if (a[i] != b[i]) a[i] = 0.5f * (a[i] + b[i]);
+            if (a[i] != b[i] && std::isfinite(a[i]) && std::isfinite(b[i])) a[i] = 0.5f*a[i]+0.5f*b[i];
     }
 
     // the frame's draws again, each halfway to its match in the frame before
+    std::unordered_set<uint32_t> shadowShaders_;
+    unsigned shadow_count_=0, camera_draws_=0, extra_draws_=0, camera_cuts_=0, secondary_=0;
     void Replay() {
+        // Identify the shared world-to-clip transform by consensus, independent of guest addresses.
+        using Camera = std::array<float,16>;
+        auto findCamera=[](const std::vector<DrawSnap>& draws,Camera& out) {
+            std::unordered_map<std::string,unsigned> counts;
+            unsigned best=0;
+            for (const auto& d:draws) {
+                Camera m; std::memcpy(m.data(),d.vsc.data(),sizeof(m));
+                float len=m[12]*m[12]+m[13]*m[13]+m[14]*m[14];
+                if (!(len>.96f && len<1.04f) || std::fabs(m[15])<1.f ||
+                    !std::all_of(m.begin(),m.end(),[](float v){return std::isfinite(v);})) continue;
+                unsigned n=++counts[std::string(reinterpret_cast<const char*>(m.data()),sizeof(m))];
+                if (n>best) {best=n;out=m;}
+            }
+            return best>=12 && best*12>=draws.size();
+        };
+        Camera current{},prior{},half{};
+        bool shared=findCamera(snaps_,current)&&findCamera(prev_snaps_,prior);
+        if (shared) {
+            float dot=0;
+            for(int i=12;i<15;++i) dot+=prior[i]*current[i];
+            bool cut=dot<.97f || std::fabs(prior[15]-current[15])>90.f ||
+                     std::fabs(prior[3]-current[3])>160.f || std::fabs(prior[7]-current[7])>160.f;
+            half=current;
+            if (!cut) Lerp(half.data(),prior.data(),16);
+            else ++camera_cuts_;
+        }
+        auto isCamera=[&](const DrawSnap& d,int reg) {
+            return shared && std::memcmp(&d.vsc[reg],current.data(),sizeof(current))==0;
+        };
+        // Remove the camera from projected decals before blending. The product of two
+        // midpoints differs from the midpoint of the products, especially near the depth plane.
+        using Matrix=std::array<double,16>;
+        auto invert=[](const Camera& in,Matrix& out) {
+            Matrix a{};
+            for(int i=0;i<16;i++){a[i]=in[i];out[i]=(i%5==0);}
+            for(int k=0;k<4;k++){
+                int pivot=k;
+                for(int r=k+1;r<4;r++)if(std::fabs(a[r*4+k])>std::fabs(a[pivot*4+k]))pivot=r;
+                if(std::fabs(a[pivot*4+k])<1e-8)return false;
+                for(int j=0;j<4;j++){std::swap(a[pivot*4+j],a[k*4+j]);std::swap(out[pivot*4+j],out[k*4+j]);}
+                double d=a[k*4+k];
+                for(int j=0;j<4;j++){a[k*4+j]/=d;out[k*4+j]/=d;}
+                for(int r=0;r<4;r++)if(r!=k){
+                    double s=a[r*4+k];
+                    for(int j=0;j<4;j++){a[r*4+j]-=s*a[k*4+j];out[r*4+j]-=s*out[k*4+j];}
+                }
+            }
+            return true;
+        };
+        auto mul=[](const auto& a,const auto& b){
+            Matrix m{};
+            for(int r=0;r<4;r++)for(int k=0;k<4;k++)for(int j=0;j<4;j++)m[4*r+j]+=double(a[4*r+k])*b[4*k+j];
+            return m;
+        };
+        Matrix invCur{},invPrior{};
+        bool projectionOK=shared&&invert(current,invCur)&&invert(prior,invPrior);
+        auto ground=[&](const DrawSnap& d,const Matrix& inv,Matrix& m){
+            // Require the shadow skeleton layout as well as a projected plane.
+            // A previous draw can leave a valid-looking but unused matrix at register 164.
+            if (d.vsc[169][0]!=1.f || d.vsc[169][1]!=2.f || d.vsc[169][2]!=3.f || d.vsc[169][3]!=4.f) return false;
+            Camera part;std::memcpy(part.data(),&d.vsc[164],sizeof(part));
+            m=mul(inv,part);
+            // Require a horizontal, affine, flattened shadow at the observed court height.
+            if(!std::all_of(m.begin(),m.end(),[](double v){return std::isfinite(v);}))return false;
+            return std::fabs(m[4])+std::fabs(m[5])+std::fabs(m[6])<0.003 &&
+               std::fabs(m[7]-.09)<.15 && std::fabs(m[15]-1)<.002 &&
+               std::fabs(m[12])+std::fabs(m[13])+std::fabs(m[14])<.001 &&
+               std::fabs(m[0]*m[10]-m[2]*m[8])>.1;
+        };
+
+        auto projected=[&](const DrawSnap& d,const Matrix& inv,Matrix& plane){
+            if(!d.shader || d.vsc[3][3]!=1 || d.vsc[163][3]!=1) return false;
+            if(ground(d,inv,plane)) {
+                if(shadowShaders_.insert(d.shader).second) LOGI("V7 identified shadow shader %x",d.shader);
+                return true;
+            }
+            if(!shadowShaders_.count(d.shader)) return false;
+            Camera p;std::memcpy(p.data(),&d.vsc[164],sizeof(p));
+            plane=mul(inv,p);
+            return std::all_of(plane.begin(),plane.end(),[](double k){return std::isfinite(k);}) &&
+                   std::fabs(plane[15]-1)<.15 && std::fabs(plane[7])<25 &&
+                   std::fabs(plane[4])+std::fabs(plane[5])+std::fabs(plane[6])<.25;
+        };
+
         State rs = frame_start_;
         size_t di = 0, matched = 0;
         ptrdiff_t offset = 0;
+        // Unique draws can move outside the local match window as geometry is culled.
+        std::unordered_map<uint64_t,size_t> unique;
+        std::unordered_set<uint64_t> fresh, duplicates;
+        for (size_t k=0;k<prev_snaps_.size();++k) {
+            auto r=unique.emplace(prev_snaps_[k].sig,k);
+            if (!r.second) r.first->second=size_t(-1);
+        }
+        for (auto& x:snaps_) if (!fresh.insert(x.sig).second) duplicates.insert(x.sig);
         DrawSnap saved;
+        std::vector<uint8_t> used(prev_snaps_.size());
         for (const Cmd& c : log_cmds_) {
             const uint8_t* data = log_bytes_.data() + c.data;
             switch (c.op) {
@@ -538,23 +645,55 @@ private:
                     if (c.ps >= 0) rs.ps = log_ps_[size_t(c.ps)];
                     break;
                 case Op::Draw: {
-                    const DrawSnap* prev = di < snaps_.size() ? Match(snaps_[di], di, offset) : nullptr;
+                    const DrawSnap* prev = di < snaps_.size() ? Match(snaps_[di], di, offset, &used) : nullptr;
+                    if (!prev && di<snaps_.size()) {
+                        auto& x=snaps_[di];
+                        auto it=unique.find(x.sig);
+                        if (it!=unique.end() && it->second<used.size() && !used[it->second] && !duplicates.count(x.sig)) {
+                            const auto& prior=prev_snaps_[it->second];
+                            // Require the same physical mesh for matches outside the local window.
+                            if (x.mesh && x.mesh==prior.mesh) {prev=&prior;used[it->second]=1;}
+                        }
+                    }
+                    const bool world=di<snaps_.size() && isCamera(snaps_[di],0);
+                    const bool second=di<snaps_.size() && isCamera(snaps_[di],96);
+                    Matrix plane{},last{};
+                    const bool shadow=projectionOK && !world && di<snaps_.size() && projected(snaps_[di],invCur,plane);
+                    const bool paired=shadow && prev && prev->mesh==snaps_[di].mesh && prev->shader==snaps_[di].shader && half!=current && projected(*prev,invPrior,last) &&
+                         std::fabs(last[3]-plane[3])<40 && std::fabs(last[11]-plane[11])<40;
+                    const bool adjust=world || second || prev || shadow;
+                    if (world) {++camera_draws_; if(!prev) ++extra_draws_;}
+                    if (second) ++secondary_;
                     di++;
                     uint32_t counting = rs.simple[kMCountEnable >> 2];
                     rs.simple[kMCountEnable >> 2] = 0;  // the title's visibility tests count its own frame only
-                    if (prev) {
-                        matched++;
-                        Snap(rs, saved);
+                    if (adjust) Snap(rs,saved);
+                    if (prev) ++matched;
+                    if (prev && !world && (!shadow || paired)) {
                         Lerp(&rs.vsc[0][0], &prev->vsc[0][0], rs.vsc.size() * 4);
-                        for (size_t i = 0; i < std::size(kLerpTransforms); i++)
+                        for (int i : {0,1,6})
                             Lerp(rs.transforms[size_t(kLerpTransforms[i])].data(), prev->tf[i].data(), 16);
-                        Lerp(&rs.psc[0][0], &prev->psc[0][0], rs.psc.size() * 4);
+                        // Keep current-frame pixel constants and texture matrices.
                     }
                     // motion vectors of the in-between picture: against the frame before, as shown before it
+                    // Static world draws use one camera, even if culling changed the command order.
+                    if (world) std::memcpy(&rs.vsc[0],half.data(),sizeof(half));
+                    if (second) std::memcpy(&rs.vsc[96],half.data(),sizeof(half));
+
+                    if (shadow) {
+                        if (paired) for(int j=0;j<16;j++) plane[j]=(plane[j]+last[j])*.5;
+                        // Preserve the title's projective fourth row. Flatten relative to W.
+                        for(int j=0;j<4;j++) plane[4+j]=.09*plane[12+j];
+                        auto m=mul(half,plane);
+                        for(int j=0;j<4;++j)m[8+j]-=.00018*m[12+j];
+                        for(int j=0;j<16;++j)rs.vsc[164+j/4][j%4]=float(m[j]);
+                        ++shadow_count_;
+                    }
+
                     rs.prev = prev;
                     inner_->Draw(rs, c.a, c.b, c.c, c.d ? data : nullptr);
                     rs.prev = nullptr;
-                    if (prev) {
+                    if (adjust) {
                         rs.vsc = saved.vsc;
                         for (size_t i = 0; i < std::size(kLerpTransforms); i++)
                             rs.transforms[size_t(kLerpTransforms[i])] = saved.tf[i];
@@ -637,7 +776,10 @@ private:
         }
         frame_count_++;
         if (diag::Perf() && std::chrono::duration<double>(now - interp_log_at_).count() >= 1.0) {
-            LOGI("interp: %u game frames, %u interpolated, period %.2f ms, %u of %u draws matched", frame_count_,
+            LOGI("V7 projected: %u",shadow_count_);shadow_count_=0;
+            LOGI("V7 camera: %u world, %u unmatched corrected, %u secondary, %u cuts",camera_draws_,extra_draws_,secondary_,camera_cuts_);
+            camera_draws_=extra_draws_=secondary_=camera_cuts_=0;
+            LOGI("interp-test: %u game frames, %u interpolated, period %.2f ms, %u of %u draws matched", frame_count_,
                  interp_count_, period_ms_, stat_matched_, stat_draws_);
             frame_count_ = interp_count_ = stat_matched_ = stat_draws_ = 0;
             if (part_total_) {
@@ -679,7 +821,7 @@ private:
             case Op::Draw:
                 if (interp || upscale) {
                     DrawSnap& d = snaps_.emplace_back();
-                    d.sig = Sig(state_, c);
+                    d.sig = Sig(state_, c); d.draw_index = snaps_.size()-1; d.shader=state_.vs_handle; d.mesh=state_.streams[0].vb ? kernel::R32(state_.streams[0].vb+4) : 0;
                     Snap(state_, d);
                     // under temporal anti-aliasing the match a frame before gives the motion vectors
                     if (upscale) state_.prev = Match(d, snaps_.size() - 1, normal_offset_);

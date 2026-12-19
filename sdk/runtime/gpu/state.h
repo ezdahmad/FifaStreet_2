@@ -160,6 +160,7 @@ struct Surface {
 // the same draw's constants a frame before, for motion vectors: vertex shader constants and the matrices view,
 // projection, texture 0 to 3, world
 struct PrevDraw {
+    size_t draw_index = size_t(-1);
     std::array<std::array<float, 4>, 192> vsc;
     std::array<std::array<float, 16>, 7> tf;
 };
