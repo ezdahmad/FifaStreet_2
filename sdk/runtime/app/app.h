@@ -54,6 +54,10 @@ struct Settings {
 };
 
 Settings& Get();
+void OpenVideo();
+void VideoDisplayFailed();
+bool VideoPad(int port, input::Pad& pad);
+bool SaveVideo();
 void Load();
 void Save();
 void LogSettings();  // every setting, as the settings file has them

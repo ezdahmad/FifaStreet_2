@@ -26,6 +26,9 @@ const app::GameInfo app::kGame = {
     .window = nullptr,                        // the game window is up
     .message = game::OsdMessage,              // window messages first; true takes one: F10, the meter
     .ui = game::OsdUi,                        // ImGui drawing each frame: the meter's line
-    .pad = game::ScriptPad,                   // changes a polled pad: FS2_PAD test scripts
+    .pad = [](int port, input::Pad& pad) {
+        game::ScriptPad(port,pad);
+        app::VideoPad(port,pad);
+    },                   // changes a polled pad: FS2_PAD test scripts
     .rumble = nullptr,                        // changes a rumble before it is set
 };

@@ -191,7 +191,7 @@ public:
         Use(front.header);
         uint64_t id = Submit();
         g_perf_capture_ns += Ns(t);
-        if (app::Get().interp) {
+        if (std::atomic_ref<bool>(app::Get().interp).load()) {
             // the replay reads guest memory as the frame left it: the title waits until it has run
             auto w = Clock::now();
             std::unique_lock lock(m_);

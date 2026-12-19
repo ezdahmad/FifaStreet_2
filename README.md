@@ -28,9 +28,17 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 
 The first launch builds the game locally. Keep **compiler.zip** and **compiler.sha256** in the folder for automatic repairs.
 
-## My settings
+## Display & Graphics
 
-The Windows release targets 120 FPS by default. The game runs at 60 FPS and renders one extra frame between each pair. To change this, edit **settings.toml**.
+Open **Options → Options → Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Choose **Test changes**, then press **A** or **Enter** within 15 seconds to keep them. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
+
+- Choose windowed, borderless or fullscreen and a resolution supported by your monitor. Borderless keeps the desktop mode.
+- Switch between 60 and 120 FPS with frame interpolation. VRR overrides VSync and needs adaptive sync enabled on your display.
+- Adjust render scale and anisotropic filtering. On compatible hardware, try DLSS, FSR or XeSS. Upscaler quality controls render scale when enabled. FSR also has a sharpness setting.
+
+## Defaults
+
+The Windows release targets 120 FPS by default. The game runs at 60 FPS and renders one extra frame between each pair. The default **settings.toml** values are shown below.
 
 ~~~toml
 fps_cap = 60

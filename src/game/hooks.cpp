@@ -21,6 +21,7 @@
 
 namespace {
 #include "text_layouts.inc"
+#include "options.inc"
 
 // At this point the game has located the APT and its constant pool, but
 // the movie's pointers are still relative. Only edit known stock layouts.
@@ -65,6 +66,7 @@ void FifaMainMenu(X86Context& ctx, uint8_t* base) {
     const uint32_t big = X86_MEM32(ctx.esp);
     if (!big || ctx.eax <= big) return;
     auto* archive = base + big;
+    DisplayRow(archive, ctx.eax-big);
     ApplyTextScale(archive, ctx.eax - big);
     if (std::memcmp(archive + 24, "f_MAIN_i_0100.apt", 18)) return;
     if (ctx.eax - big != 0x2E00 || X86_MEM32(big+16) != 0x80000000 ||
@@ -118,6 +120,8 @@ void FifaMainMenu(X86Context& ctx, uint8_t* base) {
 void FifaMenuCommand(X86Context& ctx, uint8_t* base) {
     constexpr char command[] = "FSCommand:RemadeExitToDesktop";
     const uint32_t url = X86_MEM32(ctx.esp + 4u);
+    constexpr char display[]="FSCommand:Display";
+    if (url && !std::memcmp(base+url, display, sizeof(display))) { app::OpenVideo(); return; }
     for (uint32_t i = 0; i < sizeof(command); ++i)
         if (X86_MEM8(url + i) != command[i]) return;
     LOGR("Main menu: Exit to Desktop");

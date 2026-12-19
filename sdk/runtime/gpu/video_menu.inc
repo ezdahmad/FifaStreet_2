@@ -1,0 +1,216 @@
+// Called on the render thread under UiLock. Pad polling is on the guest thread.
+#include "core/input.h"
+#include <atomic>
+#include <algorithm>
+#include <cmath>
+namespace app {
+namespace video {
+enum Action : unsigned { Up=1,Down=2,Left=4,Right=8,Accept=16,Back=32 };
+static std::atomic<bool> request{}, active{}, release{}, displayFailed{};
+static std::atomic<unsigned> held{}, presses{};
+static unsigned vendor;
+static bool supportedVRR;
+static Settings draft, saved;
+static int row;
+static double deadline;
+static std::string message;
+static std::vector<Mode> modes;
+static std::vector<std::string> engines;
+
+static void Options() {
+    modes.clear();
+    auto desktop=Desktop();
+    MONITORINFOEXW mon{};
+    mon.cbSize=sizeof(mon);
+    GetMonitorInfoW(MonitorFromWindow((HWND)Window(),MONITOR_DEFAULTTOPRIMARY),&mon);
+    DEVMODEW dm{};
+    dm.dmSize=sizeof(dm);
+    for (DWORD i=0;EnumDisplaySettingsW(mon.szDevice,i,&dm);++i) {
+        unsigned w=dm.dmPelsWidth,h=dm.dmPelsHeight;
+        if (dm.dmBitsPerPel!=32 || w<960 || h<540 || w>desktop.width || h>desktop.height ||
+            (dm.dmDisplayFlags & DM_INTERLACED) || (w*9!=h*16 && w*3!=h*4 && w*10!=h*16 &&
+            (w!=desktop.width || h!=desktop.height))) continue;
+        modes.push_back({w,h});
+    }
+    modes.push_back(desktop);
+    std::sort(modes.begin(),modes.end(),[](Mode a,Mode b){return a.width!=b.width?a.width<b.width:a.height<b.height;});
+    modes.erase(std::unique(modes.begin(),modes.end(),[](Mode a,Mode b){return a.width==b.width&&a.height==b.height;}),modes.end());
+    modes.insert(modes.begin(),{});
+    engines={"off"};
+    auto has=[](const char* name){std::error_code ec;return std::filesystem::is_regular_file(ExeDir()/name,ec);};
+    if (vendor==0x10de && has("nvngx_dlss.dll")) engines.push_back("dlss");
+    if (has("amd_fidelityfx_loader_dx12.dll") && has("amd_fidelityfx_upscaler_dx12.dll")) engines.push_back("fsr");
+    if (has("libxess.dll")) engines.push_back("xess");
+}
+static void Apply(const Settings& s) {
+    Settings& g=Get();
+    bool resize=g.display_mode!=s.display_mode || g.width!=s.width || g.height!=s.height;
+    if(resize){g.display_mode=s.display_mode; g.width=s.width; g.height=s.height;}
+    std::atomic_ref<bool>(g.interp).store(s.interp); g.vsync=s.vsync; g.vrr=s.vrr;
+    g.aniso=s.aniso; g.render_percent=s.render_percent;
+    g.upscaler=s.upscaler; g.upscaler_mode=s.upscaler_mode; g.upscaler_sharpness=s.upscaler_sharpness;
+    if (resize) ApplyDisplay();
+    LOGR("Display: %ux%u, scale %u, interpolation %d, vsync %d, VRR %d, AF %u, %s %s",
+        s.width,s.height,s.render_percent,s.interp,s.vsync,s.vrr,s.aniso,s.upscaler.c_str(),s.upscaler_mode.c_str());
+}
+static void Close() {
+    deadline=0; release=true; active=false;
+}
+template<class T> static T Cycle(const std::vector<T>& list,T item,int step) {
+    auto pos=std::find(list.begin(),list.end(),item);
+    if (pos==list.end()) return step>0?list.front():list.back();
+    return list[(int(pos-list.begin())+step+int(list.size()))%int(list.size())];
+}
+enum Row { ModeRow,Resolution,Frames,Sync,Variable,Upscale,Quality,Sharpness,Scale,Filter,Test,Count };
+static bool Enabled(int i){
+    if(i==Sync)return !draft.vrr;
+    if(i==Variable)return supportedVRR || draft.vrr;
+    if(i==Quality)return draft.upscaler!="off";
+    if(i==Sharpness)return draft.upscaler=="fsr";
+    if(i==Scale)return draft.upscaler=="off";
+    return true;
+}
+static void Change(int d) {
+    auto& s=draft;
+    switch(row){
+    case ModeRow:s.display_mode=DisplayMode((int(s.display_mode)+3+d)%3);break;
+    case Resolution:{
+        int n=int(modes.size()),i=0;
+        for(int j=0;j<n;j++)if(modes[j].width==s.width&&modes[j].height==s.height)i=j;
+        auto m=modes[(i+n+d)%n];s.width=m.width;s.height=m.height;break;}
+    case Frames:s.interp=!s.interp;break;
+    case Sync:s.vsync=!s.vsync;break;
+    case Variable:s.vrr=!s.vrr;break;
+    case Upscale:s.upscaler=Cycle(engines,s.upscaler,d);break;
+    case Quality:s.upscaler_mode=Cycle<std::string>({"native","quality","balanced","performance"},s.upscaler_mode,d);break;
+    case Sharpness:s.upscaler_sharpness=std::clamp(int(s.upscaler_sharpness)+10*d,0,100);break;
+    case Scale:s.render_percent=Cycle<unsigned>({50,66,75,85,100,125,150},s.render_percent,d);break;
+    case Filter:s.aniso=Cycle<unsigned>({0,2,4,8,16},s.aniso,d);break;
+    }
+}
+static void Draw(double now) {
+    auto& s=draft;
+    const char* names[]={"Display mode","Resolution","Frame interpolation","VSync","Variable refresh (VRR)",
+        "Upscaler","Upscaler quality","FSR sharpness","Render scale","Anisotropic filtering","Test changes"};
+    const char* tips[]={"Borderless uses the desktop. Windowed opens a resizable window.",
+        "In borderless mode this sets the render resolution.",
+        "The game runs at 60 FPS. Interpolation adds one frame between each pair.",
+        "Wait for the display refresh to reduce tearing.",
+        "Enable adaptive sync on your monitor first. VRR overrides VSync.",
+        "Hardware support is checked when you test changes.",
+        "Native keeps full resolution. Other modes reduce GPU load.",
+        "Adjust the sharpening pass for FSR.",
+        "Set internal resolution when upscaling is off.",
+        "Sharpens surfaces viewed at an angle, especially the pitch.",
+        "You have 15 seconds to confirm before the previous settings return."};
+    auto on=[](bool b){return b?"On":"Off";};
+    auto cap=[](std::string v){if(!v.empty())v[0]=char(std::toupper((unsigned char)v[0]));return v;};
+    std::string vals[]={
+        s.display_mode==DisplayMode::Fullscreen?"Fullscreen":s.display_mode==DisplayMode::Borderless?"Borderless":"Windowed",
+        s.width&&s.height?std::to_string(s.width)+" x "+std::to_string(s.height):"Desktop",
+        s.fps_cap==60?(s.interp?"120 FPS":"60 FPS"):on(s.interp),s.vrr?"Managed by VRR":on(s.vsync),
+        Enabled(Variable)?on(s.vrr):"Unavailable",
+        s.upscaler=="fsr"?"AMD FSR":s.upscaler=="dlss"?"NVIDIA DLSS":s.upscaler=="xess"?"Intel XeSS":"Off",
+        Enabled(Quality)?cap(s.upscaler_mode):"-",Enabled(Sharpness)?std::to_string(s.upscaler_sharpness)+"%":"-",
+        Enabled(Scale)?std::to_string(s.render_percent)+"%":"Automatic",s.aniso?std::to_string(s.aniso)+"x":"Game default",""};
+    auto* dl=ImGui::GetForegroundDrawList();
+    auto size=ImGui::GetIO().DisplaySize;
+    float k=std::min(size.x/980.f,size.y/880.f);
+    if(k<=0)return;
+    float x=(size.x-900*k)/2, y=(size.y-816*k)/2;
+    auto at=[&](float a,float b){return ImVec2(x+k*a,y+k*b);};
+    auto box=[&](float a,float b,float w,float h,ImU32 c){dl->AddRectFilled(at(a,b),at(a+w,b+h),c);};
+    constexpr auto ink=IM_COL32(22,24,23,255), white=IM_COL32(255,254,247,255),gold=IM_COL32(255,201,36,255);
+    auto label=[&](float a,float b,float h,ImU32 c,std::string t,bool right=false){
+        auto* f=ImGui::GetFont();auto pt=at(a,b);
+        if(right)pt.x-=f->CalcTextSizeA(k*h,10000,0,t.c_str()).x;
+        dl->AddText(f,k*h,pt,c,t.c_str());
+    };
+    dl->AddRectFilled({0,0},size,IM_COL32(8,11,14,182));
+    box(0,0,900,816,IM_COL32(243,241,231,252));box(0,0,900,92,ink);box(0,0,10,92,gold);
+    label(36,20,46,white,"DISPLAY & GRAPHICS");label(862,34,22,gold,"REMADE",true);
+    for(int i=0;i<Count;i++){
+        float v=107+i*51+(i>=Upscale?12:0)+(i==Test?12:0);
+        bool sel=i==row;
+        if(sel){box(18,v,864,49,ink);box(18,v,8,49,gold);}
+        else if(i==Upscale||i==Test)box(36,v-6,828,1,0x55333333);
+        auto color=sel?white:Enabled(i)?ink:IM_COL32(116,116,109,255);
+        label(42,v+8,31,color,names[i]);
+        label(855,v+9,29,sel?gold:color,i==Test?"A  /  Enter":sel?"<   "+vals[i]+"   >":vals[i],true);
+    }
+    label(36,710,22,message.empty()?ink:IM_COL32(155,40,18,255),message.empty()?tips[row]:message);
+    box(0,754,900,62,ink);
+    label(36,772,23,white,"D-pad / Arrows   Adjust       A / Enter   Select       B / Esc   Cancel");
+    if(deadline){
+        box(0,0,900,816,IM_COL32(0,0,0,170));box(68,294,764,228,ink);box(68,294,764,6,gold);
+        label(105,324,43,white,"Keep these settings?");
+        label(105,393,27,gold,"Reverting in "+std::to_string(int(ceil(deadline-now)))+" seconds");
+        label(105,455,28,white,"A / Enter    Keep           B / Esc    Revert");
+    }
+}
+static void Frame(bool& failed,std::string& key,bool tearing){
+    double now=GetTickCount64()/1000.;
+    if(request.exchange(false)&&!active){
+        supportedVRR=tearing;
+        draft=saved=Get();row=0;deadline=0;message.clear();Options();
+        // A opened the row. Wait for its release before treating A as an edit.
+        presses=0;held=Accept;release=false;active=true;
+        LOGR("Display: opened with %u upscaler choices",unsigned(engines.size()));
+    }
+    if(!active)return;
+    auto reset=[&](const Settings& s){
+        if(failed){failed=false;key.clear();}
+        Apply(s);
+    };
+    unsigned keys=presses.exchange(0);
+    if(ImGui::IsKeyPressed(ImGuiKey_Escape,false))keys|=Back;
+    if(!Get().keyboard || Get().keyboard_port!=1){
+        if(ImGui::IsKeyPressed(ImGuiKey_Enter,false))keys|=Accept;
+        if(ImGui::IsKeyPressed(ImGuiKey_UpArrow))keys|=Up;
+        if(ImGui::IsKeyPressed(ImGuiKey_DownArrow))keys|=Down;
+        if(ImGui::IsKeyPressed(ImGuiKey_LeftArrow))keys|=Left;
+        if(ImGui::IsKeyPressed(ImGuiKey_RightArrow))keys|=Right;
+    }
+    if(deadline){
+        if(failed || displayFailed || now>=deadline || (keys&Back)){
+            message=displayFailed?"Fullscreen mode unavailable. Changes reverted.":failed?"Upscaler unavailable on this system. Changes reverted.":"Previous settings restored.";
+            reset(saved);deadline=0;
+        }else if((keys&Accept) && deadline-now<14.65){
+            if(SaveVideo()){LOGR("Display: settings saved");Close();return;}
+            reset(saved);deadline=0;message="Could not save settings.toml. Changes reverted.";
+        }
+    }else if(keys&Back){Close();return;}
+    else if(keys){
+        message.clear();
+        if(keys&(Up|Down)){
+            do{row=(row+Count+((keys&Up)?-1:1))%Count;}while(!Enabled(row));
+        }else if(row==Test){
+            if(keys&Accept){
+                displayFailed=false;reset(draft);deadline=now+15;
+            }
+        }else if(keys&(Left|Right|Accept))Change((keys&Left)?-1:1);
+    }
+    Draw(now);
+}
+} // namespace video
+void VideoDisplayFailed(){video::displayFailed=true;}
+void OpenVideo(){video::request=true;}
+bool VideoPad(int port,input::Pad& p) {
+    using namespace video;
+    if(!active && !release)return false;
+    if(port==0){
+        unsigned m=p.buttons&15;
+        if(p.lx<-16000)m|=Left;
+        if(p.lx>16000)m|=Right;
+        if(p.ly>16000)m|=Up;
+        if(p.ly<-16000)m|=Down;
+        if(p.analog[0]>50)m|=Accept;
+        if(p.analog[1]>50 || (p.buttons&48))m|=Back;
+        unsigned old=held.exchange(m);
+        if(active) presses.fetch_or(m&~old);
+        else if(!m) release=false;
+    }
+    bool connected=p.connected;p={};p.connected=connected;
+    return true;
+}
+} // namespace app

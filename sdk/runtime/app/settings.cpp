@@ -122,6 +122,27 @@ void Save() {
     f << Table() << "\n";
 }
 
+// Update only graphics keys. Keep custom controls, mods and unrecognized keys.
+bool SaveVideo() {
+    auto path = File(), tmp = path;
+    tmp += L".video.tmp";
+    try {
+        toml::table t;
+        if (std::filesystem::exists(path)) t = toml::parse_file(path.string());
+        auto values = Table();
+        for (auto key : {"display_mode","width","height","render_percent","fps_cap","vsync","vrr",
+                         "anisotropic_filtering","frame_interpolation","upscaler","upscaler_mode","upscaler_sharpness"})
+            t.insert_or_assign(key, *values.get(key));
+        std::ofstream f(tmp,std::ios::trunc);
+        f << t << "\n";
+        f.close();
+        if (f && MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    } catch (...) {}
+    DeleteFileW(tmp.c_str());
+    LOGR("Display: could not save settings");
+    return false;
+}
+
 void LogSettings() {
     std::ostringstream text;
     text << Table();
@@ -149,6 +170,7 @@ Mode Output() {
 }
 
 bool Widescreen() {
+    std::lock_guard lock(UiLock());
     // asked per frame and per HUD quad: the desktop mode lookup only runs when the resolution setting changes
     static std::atomic<uint64_t> key{~0ull};
     static std::atomic<bool> wide{true};

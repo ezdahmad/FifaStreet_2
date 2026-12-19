@@ -42,6 +42,7 @@
 
 using Microsoft::WRL::ComPtr;
 
+#include "video_menu.inc"
 namespace gpu {
 
 namespace {
@@ -961,6 +962,7 @@ bool D3D12Backend::CreateDevice() {
     }
     DXGI_ADAPTER_DESC1 ad{};
     if (adapter) adapter->GetDesc1(&ad);
+    app::video::vendor=ad.VendorId;
     LOGR("D3D12 adapter: %ls", adapter ? ad.Description : L"default");
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -1187,6 +1189,7 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator 
     (it->second.depth ? free_dsv_ : free_rtv_).push_back(it->second.view);
     CurrentFrame().garbage.push_back(it->second.res);
     if (it->second.fb) CurrentFrame().garbage.push_back(it->second.fb);
+    if (main_ds_ == &it->second) main_ds_ = nullptr;
     targets_.erase(it);
 }
 
@@ -3280,6 +3283,7 @@ void D3D12Backend::RenderUi() {
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
+    app::video::Frame(up_failed_,up_key_,tearing_);
     if (app::kGame.ui) app::kGame.ui(fps_);
     ImGui::Render();
     ID3D12DescriptorHeap* uh[] = {ui_heap_.Get()};
@@ -3454,7 +3458,7 @@ void D3D12Backend::Present(const Surface& front) {
 
 bool D3D12Backend::UpActive() const {
     const std::string& u = app::Get().upscaler;
-    return !u.empty() && u != "off" && !(up_failed_ && !up_);
+    return !u.empty() && u != "off" && !up_failed_;
 }
 
 // a texture of this format and size, made again when either changes; rtv and uav as asked
@@ -3584,6 +3588,7 @@ Target* D3D12Backend::Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask,
     // the library leaves its own pipeline and heaps bound
     Begin();
     if (!ok) {
+        if (app::video::deadline) up_failed_ = true;
         LOG_FIRST(4, "d3d12: %s dispatch failed", up_->Name());
         return nullptr;
     }
@@ -3700,6 +3705,7 @@ void D3D12Backend::ApplySettings() {
     if (std::fabs(want - scale_) > 1e-4f || remake) {
         Flush();
         for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
+        main_ds_ = draw_rt_ = draw_ds_ = nullptr;
         targets_.clear();
         scale_ = want;
         if (ext_) ext_->Reset(*this);

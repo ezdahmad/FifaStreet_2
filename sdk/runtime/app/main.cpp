@@ -116,7 +116,8 @@ void DumpThreads() {
 
 // window thread only
 void ApplyNow() {
-    const Settings& s = Get();
+    Settings s;
+    { std::lock_guard lock(UiLock()); s = Get(); }
     HMONITOR mon = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof(mi);
@@ -125,7 +126,7 @@ void ApplyNow() {
         ChangeDisplaySettingsExW(mi.szDevice, nullptr, nullptr, 0, nullptr);
         g_mode_changed = false;
     }
-    Mode out = Output();
+    Mode out = s.width && s.height ? Mode{s.width,s.height} : Desktop();
     LONG_PTR visible = IsWindowVisible(g_hwnd) ? WS_VISIBLE : 0;  // a window held back for a splash or handover stays so
     UINT activate = TestWindow() ? SWP_NOACTIVATE : 0;
     DEVMODEW desktop{};
@@ -140,6 +141,7 @@ void ApplyNow() {
         dm.dmPelsHeight = s.height;
         dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
         g_mode_changed = ChangeDisplaySettingsExW(mi.szDevice, &dm, nullptr, CDS_FULLSCREEN, nullptr) == DISP_CHANGE_SUCCESSFUL;
+        if (!g_mode_changed) VideoDisplayFailed();
         GetMonitorInfoW(mon, &mi);
     }
     if (s.display_mode == DisplayMode::Windowed) {
@@ -242,6 +244,12 @@ bool InputMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
     return false;
 }
 
+static bool WantsFullscreen() {
+    std::lock_guard lock(UiLock());
+    const auto& s=Get();
+    return s.display_mode==DisplayMode::Fullscreen && s.width && s.height;
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (LRESULT result = 0; InputMessage(hwnd, msg, wp, lp, result)) return result;
     {
@@ -251,6 +259,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (intptr_t result = 0; kGame.message && kGame.message(hwnd, msg, wp, lp, &result)) return result;
     switch (msg) {
         case WM_KEYDOWN:
+            if (wp == VK_F11 && !(lp & (1LL<<30))) OpenVideo();
             if (wp == VK_F3) DumpThreads();
             return 0;
         case WM_ACTIVATE:
@@ -265,7 +274,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     g_mode_changed = false;
                     ShowWindow(hwnd, SW_MINIMIZE);
                 }
-            } else if (Get().display_mode == DisplayMode::Fullscreen && Get().width && Get().height && !g_mode_changed &&
+            } else if (WantsFullscreen() && !g_mode_changed &&
                        IsWindowVisible(hwnd) && !g_apply_posted) {
                 // once: restoring the window activates it again from inside the apply, and a second apply switched
                 // the mode back and forth, after which presents were not taken for a while (the game stood still
@@ -431,6 +440,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    char winDir[MAX_PATH]{};
+    if (GetWindowsDirectoryA(winDir, MAX_PATH)) {
+        const auto font = std::string(winDir) + "\\Fonts\\bahnschrift.ttf";
+        if (GetFileAttributesA(font.c_str()) != INVALID_FILE_ATTRIBUTES)
+            io.Fonts->AddFontFromFileTTF(font.c_str(), 52.f);
+    }
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     ImGui_ImplWin32_Init(app::g_hwnd);
 
