@@ -5,7 +5,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = 'FifaStreet2-Remade-1.6.0-win64.zip'
+NAME = 'FifaStreet2-Remade-1.6.1-win64.zip'
 
 
 def package(stage, output):

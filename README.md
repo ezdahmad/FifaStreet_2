@@ -30,7 +30,7 @@ The first launch builds the game locally. Keep **compiler.zip** and **compiler.s
 
 ## Display & Graphics
 
-Open **Options → Options → Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Choose **Test changes**, then press **A** or **Enter** within 15 seconds to keep them. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
+Open **Options → Options → Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Select **Apply & Save** with **A** or **Enter** to preview your changes. Press the same button again within 15 seconds to save. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
 
 - Choose windowed, borderless or fullscreen and a resolution supported by your monitor. Borderless keeps the desktop mode.
 - Switch between 60 and 120 FPS with frame interpolation. VRR overrides VSync and needs adaptive sync enabled on your display.

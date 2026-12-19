@@ -91,7 +91,7 @@ static void Change(int d) {
 static void Draw(double now) {
     auto& s=draft;
     const char* names[]={"Display mode","Resolution","Frame interpolation","VSync","Variable refresh (VRR)",
-        "Upscaler","Upscaler quality","FSR sharpness","Render scale","Anisotropic filtering","Test changes"};
+        "Upscaler","Upscaler quality","FSR sharpness","Render scale","Anisotropic filtering","Apply & Save"};
     const char* tips[]={"Borderless uses the desktop. Windowed opens a resizable window.",
         "In borderless mode this sets the render resolution.",
         "The game runs at 60 FPS. Interpolation adds one frame between each pair.",
@@ -102,7 +102,7 @@ static void Draw(double now) {
         "Adjust the sharpening pass for FSR.",
         "Set internal resolution when upscaling is off.",
         "Sharpens surfaces viewed at an angle, especially the pitch.",
-        "You have 15 seconds to confirm before the previous settings return."};
+        "Preview your changes, then confirm within 15 seconds to save."};
     auto on=[](bool b){return b?"On":"Off";};
     auto cap=[](std::string v){if(!v.empty())v[0]=char(std::toupper((unsigned char)v[0]));return v;};
     std::string vals[]={
@@ -126,6 +126,27 @@ static void Draw(double now) {
         if(right)pt.x-=f->CalcTextSizeA(k*h,10000,0,t.c_str()).x;
         dl->AddText(f,k*h,pt,c,t.c_str());
     };
+    auto button=[&](float cx,float cy,bool accept){
+        auto center=at(cx,cy);
+        dl->AddCircleFilled(at(cx,cy+1),20*k,IM_COL32(0,0,0,215));
+        // Offset concentric highlights give the face a rounded, glossy edge.
+        for(int i=0;i<=18;++i){
+            float t=i/18.f;
+            auto face=accept?IM_COL32(2+int(45*t),95+int(142*t),12+int(46*t),255)
+                            :IM_COL32(140+int(115*t),10+int(60*t),9+int(47*t),255);
+            dl->AddCircleFilled(at(cx-2*t,cy-5*t),(17-9*t)*k,face);
+        }
+        const char* glyph=accept?"A":"B";
+        auto* font=ImGui::GetFont();
+        auto extent=font->CalcTextSizeA(27*k,10000,0,glyph);
+        dl->AddText(font,27*k,{center.x-extent.x/2,center.y-extent.y/2},white,glyph);
+    };
+    auto prompts=[&](float left,float cy,const char* yes,const char* no){
+        button(left+20,cy,true);
+        label(left+49,cy-13,25,white,yes);
+        button(left+170,cy,false);
+        label(left+199,cy-13,25,white,no);
+    };
     dl->AddRectFilled({0,0},size,IM_COL32(8,11,14,182));
     box(0,0,900,816,IM_COL32(243,241,231,252));box(0,0,900,92,ink);box(0,0,10,92,gold);
     label(36,20,46,white,"DISPLAY & GRAPHICS");label(862,34,22,gold,"REMADE",true);
@@ -136,16 +157,17 @@ static void Draw(double now) {
         else if(i==Upscale||i==Test)box(36,v-6,828,1,0x55333333);
         auto color=sel?white:Enabled(i)?ink:IM_COL32(116,116,109,255);
         label(42,v+8,31,color,names[i]);
-        label(855,v+9,29,sel?gold:color,i==Test?"A  /  Enter":sel?"<   "+vals[i]+"   >":vals[i],true);
+        if(i==Test)label(855,v+11,24,sel?gold:ink,"Confirm on next screen",true);
+        else label(855,v+9,29,sel?gold:color,sel?"<   "+vals[i]+"   >":vals[i],true);
     }
     label(36,710,22,message.empty()?ink:IM_COL32(155,40,18,255),message.empty()?tips[row]:message);
     box(0,754,900,62,ink);
-    label(36,772,23,white,"D-pad / Arrows   Adjust       A / Enter   Select       B / Esc   Cancel");
+    prompts(36,785,"Select","Cancel");
     if(deadline){
         box(0,0,900,816,IM_COL32(0,0,0,170));box(68,294,764,228,ink);box(68,294,764,6,gold);
-        label(105,324,43,white,"Keep these settings?");
+        label(105,324,43,white,"Save these settings?");
         label(105,393,27,gold,"Reverting in "+std::to_string(int(ceil(deadline-now)))+" seconds");
-        label(105,455,28,white,"A / Enter    Keep           B / Esc    Revert");
+        prompts(105,469,"Save","Revert");
     }
 }
 static void Frame(bool& failed,std::string& key,bool tearing){
