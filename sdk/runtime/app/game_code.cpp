@@ -150,7 +150,8 @@ bool ReadXbe(const GameFiles& game, const char* name, std::vector<uint8_t>& out)
 bool StaleTargets(const GameFiles& game, const std::vector<Image>& images, std::vector<Target>& stale) {
     for (const Image& image : images) {
         Target target{&image};
-        if (!ReadXbe(game, image.xbe.c_str(), target.xbe)) {
+        if (!ReadXbe(game, image.xbe.c_str(), target.xbe) || target.xbe.empty()) {
+            if (image.xbe == IMAGE_XBE) return RecordFailure(L"Cannot verify the game executable. Check your Xbox image.");
             LOGR("Game code: no %s in the game files, %ls is not built", image.xbe.c_str(), image.exe.c_str());
             continue;
         }
@@ -367,7 +368,13 @@ bool Link(const Target& target, Processes& run) {
     const Image& image = *target.image;
     fs::path work = WorkDir(image);
     std::wstring command = Quote(CompilerDir() / "lld-link.exe") + L" " + kLinkFlags + L" /def:exports.def";
-    command += L" /implib:code.lib /out:" + Quote(CodeDll(image));
+    auto staged = CodeDll(image);
+    staged += L".pending";
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { DeleteFileW(path.c_str()); }
+    } cleanup{staged};
+    command += L" /implib:code.lib /out:" + Quote(staged);
     command += L" " + Quote(CompilerDir() / (image.exe + L".lib")) + L" x86_func_mapping.obj";
     for (uint32_t i = 0; i < PartitionCount(image); i++) command += L" x86_recomp." + std::to_wstring(i) + L".obj";
     std::wstring dll = CodeDll(image).filename().wstring();
@@ -378,7 +385,7 @@ bool Link(const Target& target, Processes& run) {
         std::wstring hint = L" If the game is already running, close it, then start it again.";
         return RecordFailure(L"Linking " + dll + L" failed." + hint);
     }
-    if (!SaveIdentity(target)) return RecordFailure(L"Could not record the linked DLL identity.");
+    if (!InstallLinked(target, staged)) return RecordFailure(L"Could not install the rebuilt DLL. Close other game windows and check folder permissions.");
     return true;
 }
 
@@ -729,7 +736,13 @@ bool PrepareGameCode(const GameFiles& game) {
     // one build at a time: a second copy of the game started meanwhile waits for it, then finds the DLL current
     std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
     HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
-    WaitForSingleObject(lock, INFINITE);
+    DWORD result = lock ? WaitForSingleObject(lock, INFINITE) : WAIT_FAILED;
+    if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {
+        if (lock) CloseHandle(lock);
+        RecordFailure(L"Cannot lock the game build folder.");
+        ShowFailure();
+        return false;
+    }
     std::vector<Image> images = Images();
     std::vector<Target> stale;
     bool ready = StaleTargets(game, images, stale);

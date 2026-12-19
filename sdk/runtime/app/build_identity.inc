@@ -18,8 +18,8 @@ bool StampFor(const Image& image, const std::vector<uint8_t>& xbe, std::string& 
     return true;
 }
 
-bool SaveIdentity(const Target& target) {
-    auto dll = FileIdentity(CodeDll(*target.image));
+bool SaveIdentity(const Target& target, const fs::path& source) {
+    auto dll = FileIdentity(source);
     if (dll.empty()) return false;
     auto path = IdentityFile(*target.image);
     auto tmp = path;
@@ -38,25 +38,25 @@ bool Current(const Target& target) {
         auto dll = FileIdentity(CodeDll(image));
         return !dll.empty() && std::getline(in, line) && line == target.stamp + " " + dll;
     }
-    // Legacy build.bat or portable distributions have no identity yet.
+    return false;
+}
+
+// The build mutex covers linking and publishing. The marker is written first:
+// interruption leaves either the old pair or a mismatch that forces a rebuild.
+bool InstallLinked(const Target& target, const fs::path& staged) {
+    auto live = CodeDll(*target.image);
+    auto marker = IdentityFile(*target.image);
+    auto old = marker;
+    old += L".previous";
     std::error_code ec;
-    auto built = fs::last_write_time(CodeDll(image), ec);
-    if (ec) return false;
-    auto linked = fs::last_write_time(ExeDir() / (image.exe + L".exe"), ec);
-    if (ec) return false;
-    std::ifstream old(WorkDir(image) / "built.txt");
-    if (old) {
-        WIN32_FILE_ATTRIBUTE_DATA data{};
-        auto path = ExeDir() / (image.exe + L".exe");
-        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return false;
-        uint64_t size = (uint64_t(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
-        uint64_t time = (uint64_t(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
-        std::string line;
-        if (!std::getline(old, line) || line != std::to_string(size) + " " + std::to_string(time) + " " + Sha1(target.xbe))
-            return false;
-    } else if (built <= linked) {
+    bool had = fs::exists(marker, ec);
+    if (ec || (had && !CopyFileW(marker.c_str(), old.c_str(), FALSE))) return false;
+    bool saved = SaveIdentity(target, staged);
+    if (saved && !MoveFileExW(staged.c_str(), live.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        if (had) MoveFileExW(old.c_str(), marker.c_str(), MOVEFILE_REPLACE_EXISTING);
+        else DeleteFileW(marker.c_str());
         return false;
     }
-    if (!SaveIdentity(target)) LOGE("Game code: could not persist legacy build identity");
-    return true;
+    if (had) DeleteFileW(old.c_str());
+    return saved;
 }

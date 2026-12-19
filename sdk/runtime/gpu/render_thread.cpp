@@ -29,6 +29,7 @@
 #include "app/app.h"
 #include "core/diag.h"
 #include "core/log.h"
+#include "core/health.h"
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -750,26 +751,42 @@ private:
         auto now = Clock::now();
         double since = last_present_at_.time_since_epoch().count() ? std::chrono::duration<double, std::milli>(now - last_present_at_).count() : 0;
         last_present_at_ = now;
-        if (since > 0 && since < 100) period_ms_ += (since - period_ms_) * 0.1;
+        // A loading pause must not skew the next several interpolation deadlines.
+        if (since > 8 && since < 40) period_ms_ += (since - period_ms_) * 0.1;
+        const auto cap = app::Get().fps_cap;
+        const double target_ms = cap == 60 ? 1000.0 / 60 : period_ms_;
+        ++health::frames;
+        if (since > target_ms * 1.5) ++health::late;
+        auto gap = uint32_t(std::clamp(since * 1000, 0.0, 4.0e9));
+        if (gap > health::max_gap_us) health::max_gap_us = gap;
+        if (health::frames % 600 == 0)
+            LOGR("pacing: total %u frames, %u interpolated, %u late, max gap %u us, max overshoot %u us",
+                 health::frames.load(), health::interpolated.load(), health::late.load(),
+                 health::max_gap_us.load(), health::max_overshoot_us.load());
         bool steady = since > 8 && since < 40 && period_ms_ > 8 && period_ms_ < 40;
         bool drawn = app::Get().interp && frame_open_ && FrameDrawsTo(c.s1);
         if (app::Get().interp && frame_open_ && !drawn) LOG_FIRST(4, "interp: the frame is not drawn to the surface it shows, no in-between picture");
         if (drawn && steady && !prev_snaps_.empty() && inner_->BeginReplay(c.s1)) {
             Replay();
             inner_->EndReplay();
+            auto submitted = Clock::now();
             inner_->Present(c.s1);
             SignalReplayed(b.id);
             // FS2_INTERP_SO=1 (test): only the interpolated pictures are shown
             static const bool only = std::getenv("FS2_INTERP_SO") != nullptr;
             if (!only) {
-                auto due = Clock::now() + std::chrono::microseconds(int64_t(period_ms_ * 500.0));
+                // Present can block. Count that time toward the half-frame budget.
+                auto due = submitted + std::chrono::microseconds(int64_t(target_ms * 500.0));
                 while (Clock::now() + std::chrono::milliseconds(2) < due) Sleep(1);
                 while (Clock::now() < due) std::this_thread::yield();
+                auto delay = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - due).count();
+                if (delay > health::max_overshoot_us.load()) health::max_overshoot_us = uint32_t(delay);
                 inner_->PresentHeld();
             } else {
                 inner_->EndReplay();
             }
             interp_count_++;
+            ++health::interpolated;
         } else {
             inner_->Present(c.s1);
             SignalReplayed(b.id);

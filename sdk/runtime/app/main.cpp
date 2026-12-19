@@ -22,8 +22,10 @@
 #include <backends/imgui_impl_win32.h>
 
 #include "app/app.h"
+#include "app/maintenance.h"
 #include "core/input.h"
 #include "core/log.h"
+#include "core/health.h"
 #include "gpu/backend.h"
 #include "image_symbols.h"
 #include "kernel/kernel.h"
@@ -54,6 +56,20 @@ void LogCodeAddress(const char* what, const void* a) {
 
 // crash dump in CrashDumps beside the exe
 LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
+    auto dir = ExeDir() / "CrashDumps";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t name[64];
+    swprintf(name, 64, L"%ls.%04u.%02u.%02u_%02u.%02u.%02u_%lu.dmp", kGame.name, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+             t.wSecond, GetCurrentProcessId());
+    auto summary = dir / name;
+    summary.replace_extension(".txt");
+    if (auto* out = _wfopen(summary.c_str(), L"wb")) {
+        health::Summary(out, e ? e->ExceptionRecord->ExceptionCode : 0,
+                        e ? e->ExceptionRecord->ExceptionAddress : nullptr, GetCurrentThreadId(), !e);
+        std::fclose(out);
+    }
     // the dump holds no guest memory: the guest registers and return addresses go to the log, from any thread (the
     // game's, or the port's own: the renderer, the audio)
     if (e) {
@@ -77,13 +93,6 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
         }
         d3d::LogPush();
     }
-    auto dir = ExeDir() / "CrashDumps";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    SYSTEMTIME t;
-    GetLocalTime(&t);
-    wchar_t name[64];
-    swprintf(name, 64, L"%ls.%04u.%02u.%02u_%02u.%02u.%02u.dmp", kGame.name, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
-             t.wSecond);
     HANDLE f = CreateFileW((dir / name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return EXCEPTION_CONTINUE_SEARCH;
     MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), e, FALSE};
@@ -361,7 +370,8 @@ void Pace() {
     }
     auto period = std::chrono::nanoseconds(1000000000ull / cap);
     next += period;
-    if (next < now - period) next = now;
+    // Recover from a missed deadline without a burst of catch-up frames.
+    if (next < now - period / 2) next = now;
     while (clock::now() + std::chrono::milliseconds(2) < next) Sleep(1);
     while (clock::now() < next) std::this_thread::yield();
 }
@@ -443,6 +453,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             if (std::filesystem::is_directory(d, ec)) mods.push_back(reinterpret_cast<const char*>(d.u8string().c_str()));
         }
         kernel::MountMods(mods);
+        try {
+            auto file = app::Instance() > 1 ? "mod-conflicts-" + std::to_string(app::Instance()) + ".txt"
+                                            : std::string("mod-conflicts.txt");
+            std::ofstream report(app::ExeDir() / "logs" / file);
+            auto count = maintenance::Conflicts(mods, report);
+            health::conflicts = count;
+            LOGR("mods: %u file overrides, see logs/%s", count, file.c_str());
+            if (!report) LOGE("mods: could not write report");
+        } catch (...) { LOGE("mods: conflict scan incomplete"); }
+    }
+    if (!relaunched) {
+        try {
+            maintenance::Snapshot(app::ExeDir() / hdd, app::ExeDir() / "SaveBackups" / hdd);
+        } catch (...) { LOGE("saves: backup failed, check free space and permissions"); }
     }
     if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
         MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,

@@ -37,6 +37,13 @@ int main() {
     auto stats = QueryContiguous();
     CHECK(stats.free == 23 * mib && stats.largest == 15 * mib && stats.peak == 112 * mib);
     CHECK(!alloc(16 * mib));
+    auto pressure = alloc(15 * mib);
+    CHECK(pressure && !health::pressure);
+    auto extra = alloc(5 * mib);
+    CHECK(extra && health::pressure && health::free_kib == 3072);
+    FreeContiguous(extra);
+    CHECK(!health::pressure);
+    FreeContiguous(pressure);
     FreeContiguous(b);
     FreeContiguous(heap);
     CHECK(QueryContiguous().largest == 127 * mib);

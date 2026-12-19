@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "core/health.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -404,8 +405,11 @@ uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint3
     // Physical views were mapped during Init, so no host commit is needed here.
     uint32_t used = uint32_t(g_contig.Used());
     g_peak = std::max(g_peak, used);
+    const ContiguousStats stats{used, kPool - used, g_peak, g_contig.Largest(0, UINT32_MAX, kPage)};
+    if (health::Pool(stats.free, stats.peak, stats.largest))
+        LOGR("WARNING low physical memory: free %u KiB, largest %u KiB. Check HD mod usage.",
+             stats.free >> 10, stats.largest >> 10);
     if (size >= (1u << 20)) {
-        auto stats = QueryContiguous();
         LOGR("memory: pool KiB request %u used %u free %u peak %u largest %u",
              size >> 10, used >> 10, stats.free >> 10, g_peak >> 10, stats.largest >> 10);
     }
@@ -416,7 +420,11 @@ uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint3
 void FreeContiguous(uint32_t va) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t size;
-    if (g_contig.Free(va, &size)) Decommit(va, size);
+    if (g_contig.Free(va, &size)) {
+        Decommit(va, size);
+        auto stats = QueryContiguous();
+        health::Pool(stats.free, stats.peak, stats.largest);
+    }
 }
 
 uint32_t AllocSystem(uint32_t size, uint32_t align) {

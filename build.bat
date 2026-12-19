@@ -57,6 +57,8 @@ rem game
 echo [3/3] Game code
 echo       first build recompiles %GAME_XBE%, expect 30 to 90 minutes ...
 cmake --build out\build\release || goto :fail
+rem Pair the developer DLL with its runtime and Xbox input, as on standalone first launch.
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $base='%OUT%\%GAME_EXE%'; $ids=foreach($file in (($base+'.exe'),'assets\%GAME_XBE%',($base+'.dll'))){(Get-FileHash -LiteralPath $file -Algorithm SHA1).Hash.ToLowerInvariant()}; Set-Content -LiteralPath ($base+'.build-id') -Encoding ASCII -Value ($ids -join ' ')" || goto :fail
 
 echo.
 echo   %GAME_TITLE% built.

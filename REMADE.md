@@ -22,7 +22,15 @@ The runtime reads default.xbe from the ISO or extracted files. The recompiler va
 
 Keep the generated DLL and build identity together. Use a fresh folder for new releases. The optional FS2_START_AFTER_BUILD environment variable skips the final Start prompt during automated tests.
 
-Compile tests/memory.cpp and tests/identity.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
+Compile tests/memory.cpp, tests/identity.cpp and tests/maintenance.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
+
+## 1.2 checks
+
+- The EXE, Xbox executable and generated DLL must all match the build record. File dates alone never authorize reuse. Linking writes a pending file beside the DLL. A failed replacement restores the previous record when possible. If interrupted, a mismatch forces another build.
+- Save snapshots cover E/UDATA and E/TDATA per instance. Only completed snapshots count toward retention. Startup skips unchanged content and internal relaunches. A crash before the next launch can still lose progress since the previous snapshot.
+- The physical pool warning starts at 4 MiB free or a largest block of 2 MiB. It resets after recovery to 6 MiB free and a 3 MiB block. It does not measure usage inside the 96 MiB game heap.
+- Every 600 game frames the log reports cumulative counters. Late means a game frame interval over 1.5 times the target. Loading and pauses count. Overshoot measures the wait past the scheduled midpoint, not monitor display latency.
+- The 60 FPS cap schedules the second presentation 8.33 ms after the first submission starts. Blocking presentation time counts toward that interval. V7 geometry matching is unchanged.
 
 ## Changes and checks
 

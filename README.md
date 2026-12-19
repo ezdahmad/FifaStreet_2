@@ -15,11 +15,12 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 | Text | 4Ã— rendering with the HD font mods |
 | Motion | V7 interpolation reduces shadow flicker and keeps the player circle clear |
 | Memory | 128 MiB of guest memory with a 96 MiB game heap |
-| Diagnostics | The game log shows memory usage and which mod supplies each overlapping UI archive |
+| Saves | Automatic backups of the last five changed save sets |
+| Diagnostics | Local crash summaries, memory warnings and a mod conflict report |
 
 ## Play
 
-1. Download **FifaStreet2-Remade-1.1.0-win64.zip** from [Releases](https://github.com/ezdahmad/FifaStreet_2/releases/latest). Extract it into a new writable folder.
+1. Download the **Remade win64 ZIP** from [Releases](https://github.com/ezdahmad/FifaStreet_2/releases/latest). Extract it into a new writable folder.
 2. Put your **USA Xbox ISO** (English/Spanish) inside **assets**. For extracted games, put **default.xbe** and the **data** folder directly inside **assets**.
 3. Open **FIFAStreet2.exe**. When the game is ready, press **Enter** or **A**.
 
@@ -44,6 +45,14 @@ HD HUD Textures 2x
 HD Menu Textures 2x
 HD Text 4x
 ~~~
+
+## Backups and troubleshooting (1.2)
+
+- **SaveBackups/hdd** keeps up to five snapshots. On startup, the game copies changed saves before opening them. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot’s **E** folder into **hdd**.
+- **logs/mod-conflicts.txt** shows which mod wins for each shared file. Overlap can be intentional.
+- **logs/fifast2.log** records frame timing and warns when physical memory runs low.
+- **CrashDumps** contains local reports and dumps. Review them before sharing.
+- Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler** available for repairs.
 
 ## Credits
 

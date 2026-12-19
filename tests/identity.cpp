@@ -28,7 +28,18 @@ int main() {
     std::ofstream(dll) << "bbb";
     CHECK(StampFor(image, target.xbe, target.stamp));
     fs::last_write_time(dll, fs::last_write_time(exe) + std::chrono::seconds(10));
-    CHECK(Current(target) && fs::exists(IdentityFile(image)));
+    CHECK(!Current(target) && !fs::exists(IdentityFile(image)));
+    CHECK(SaveIdentity(target, dll) && Current(target));
+    auto staged = ExeDir() / "fixture.pending";
+    CHECK(!InstallLinked(target, staged) && Current(target));
+    std::ofstream(staged) << "new";
+    HANDLE lock = CreateFileW(dll.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE && !InstallLinked(target, staged));
+    CloseHandle(lock);
+    CHECK(Current(target) && FileIdentity(dll) == "bbb");
+    CHECK(InstallLinked(target, staged) && Current(target) && FileIdentity(dll) == "new");
+    std::ofstream(dll) << "bbb";
+    CHECK(SaveIdentity(target, dll));
     fs::last_write_time(exe, fs::last_write_time(dll) + std::chrono::seconds(10));
     CHECK(StampFor(image, target.xbe, target.stamp) && Current(target));
     std::ofstream(dll) << "ccc";
@@ -38,7 +49,7 @@ int main() {
     CHECK(StampFor(image, {'Y'}, target.stamp) && !Current(target));
     std::ofstream(exe) << "ddd";
     CHECK(StampFor(image, target.xbe, target.stamp) && !Current(target));
-    CHECK(SaveIdentity(target) && Current(target));
+    CHECK(SaveIdentity(target, dll) && Current(target));
     fs::remove(dll);
     CHECK(!Current(target));
     std::puts("Build identity tests passed");
