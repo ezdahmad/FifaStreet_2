@@ -1,3 +1,5 @@
+> **Remade edition** - [Build instructions, fixes and tests](REMADE.md)
+
 <h1 align="center">FIFA Street 2 — port nativo para PC</h1>
 
 <p align="center"><i>FIFA Street 2 (Xbox) recompilado para rodar nativo no PC: 120 fps, widescreen, 4K, DLSS/FSR/XeSS e mods. Traga a sua cópia do jogo.</i></p>
