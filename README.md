@@ -1,6 +1,6 @@
 # FIFA Street 2 Remade
 
-**By [Mark Ezdahmad](https://github.com/ezdahmad)** · Windows 10/11 x64 · Based on the v1.0.19 PC port
+**By [Mark Ezdahmad](https://github.com/ezdahmad)** · Windows 10/11 x64
 
 I built Remade to keep the original fonts sharp at 4K and make matches feel smooth at 120 FPS. The standalone edition builds the game code on your PC from your own Xbox copy.
 
