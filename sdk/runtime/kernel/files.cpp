@@ -14,6 +14,7 @@
 
 #include "app/app.h"
 #include "kernel/disc.h"
+#include "kernel/movie_mod.h"
 #include "kernel/kernel.h"
 #include "kernel/exports.h"
 
@@ -229,9 +230,20 @@ namespace {
 std::vector<fs::path> g_mods;  // under g_links_lock
 }
 
+// Caller holds g_links_lock. Apply the same first-match priority as disc overrides.
+static MoviePath FindMovie(const std::string& file) {
+    for (const auto& mod : g_mods) {
+        auto path = MatchCase(mod, {"data", "movies", file});
+        std::error_code ec;
+        if (fs::is_regular_file(path, ec)) return std::make_shared<const fs::path>(path);
+    }
+    return {};
+}
+
 void MountMods(const std::vector<std::string>& dirs) {
     std::lock_guard<std::mutex> lock(g_links_lock);
     g_mods.clear();
+    movieRequest.store(nullptr);
     std::map<std::string, std::string> providers;
     for (const std::string& d : dirs) {
         g_mods.push_back(fs::u8path(d));
@@ -253,6 +265,7 @@ void MountMods(const std::vector<std::string>& dirs) {
             (viv != providers.end() && bh != providers.end() && viv->second != bh->second))
             LOGR("mods: warning, %s.viv and %s.bh have different providers", stem, stem);
     }
+    startupMovie = FindMovie("eabign.mp4");
 }
 
 bool CreateSymbolicLink(const std::string& link, const std::string& target) {
@@ -281,7 +294,7 @@ struct Target {
     const Disc::Entry* entry = nullptr;  // there: the file or folder, null when missing
 };
 
-Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
+Target Resolve(const std::string& xbox_path, uint32_t root_handle, bool opening = false) {
     std::string p = Normalize(xbox_path);
     if (root_handle) {
         if (auto f = FileFromHandle(root_handle)) p = Normalize(f->xbox + "\\" + p);
@@ -318,6 +331,13 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     // no Xbox name holds ':', and fs::path would take "D:" as a host drive
     for (auto& part : parts)
         if (part.find(':') != std::string::npos) return {};
+    if (opening && best->first == kCdRom && parts.size() == 3 && Upper(parts[0]) == "DATA" &&
+        Upper(parts[1]) == "MOVIES" && Upper(parts[2]).ends_with(".VP6")) {
+        auto file = parts[2].substr(0, parts[2].size() - 4) + ".mp4";
+        auto replacement = FindMovie(file);
+        if (replacement) LOGR("Movie mod: %ls", replacement->c_str());
+        movieRequest.store(std::move(replacement));
+    }
     // a mod's file before the game's own
     if (best->first == kCdRom && !parts.empty())
         for (const fs::path& mod : g_mods) {
@@ -396,7 +416,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     (void)access;
     uint32_t root;
     std::string name = ObjectName(attrs, &root);
-    Target t = Resolve(name, root);
+    Target t = Resolve(name, root, true);
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options);
     const std::string& host = t.host;
     if (host.empty()) {

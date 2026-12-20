@@ -16,7 +16,7 @@ def package(stage, output):
             raise FileNotFoundError(source)
         files[name] = source
 
-    for name in ('FIFAStreet2.exe', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll',
+    for name in ('FIFAStreet2.exe', 'LaunchVideo.dll', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll',
                  'nvngx_dlss.dll', 'libxess.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll',
                  'compiler/FIFAStreet2.lib', 'compiler/clang.exe', 'compiler/lld-link.exe',
                  'compiler/xbe_recomp.exe', 'compiler/LLVM-LICENSE.txt', 'compiler/msvcp140.dll',

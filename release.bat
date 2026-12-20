@@ -8,6 +8,7 @@ for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -property in
 for /d %%v in ("%VSDIR%\VC\Redist\MSVC\1*") do for /d %%c in ("%%v\x64\Microsoft.VC*.CRT") do set "VCRUNTIME=%%c"
 if not exist "%VCRUNTIME%\vcruntime140.dll" (echo Visual C++ runtime not found: install Visual Studio with the C++ workload & exit /b 1)
 if not exist "%OUT%\%GAME_EXE%.exe" call build.bat || exit /b 1
+if not exist "%OUT%\LaunchVideo.dll" call build.bat || exit /b 1
 rem the configure step writes where the SDK is
 if not exist "%OUT%\sdk_dir.txt" cmake --preset release >nul || exit /b 1
 if not exist "%OUT%\sdk_dir.txt" echo %OUT%\sdk_dir.txt was not written, update the SDK. && exit /b 1
@@ -24,6 +25,7 @@ rd /s /q "%P%" 2>nul
 mkdir "%P%\assets" "%P%\licenses"
 copy /y "%OUT%\%GAME_EXE%.exe" "%P%\" >nul || exit /b 1
 robocopy "%OUT%\compiler" "%P%\compiler" /e /xd work /njh /njs /nfl /ndl >nul
+copy /y "%OUT%\LaunchVideo.dll" "%P%\" >nul || exit /b 1
 for %%f in (nvngx_dlss.dll amd_fidelityfx_loader_dx12.dll amd_fidelityfx_upscaler_dx12.dll libxess.dll) do copy /y "%OUT%\%%f" "%P%\" >nul
 for %%f in (msvcp140 vcruntime140 vcruntime140_1) do copy /y "%VCRUNTIME%\%%f.dll" "%P%\" >nul
 copy /y README.md "%P%\" >nul

@@ -43,6 +43,7 @@
 using Microsoft::WRL::ComPtr;
 
 #include "video_menu.inc"
+#include "movie_stream.inc"
 namespace gpu {
 
 namespace {
@@ -866,6 +867,15 @@ private:
     std::deque<Report> reports_;
     bool tearing_ = false;
     uint64_t presents_ = 0;
+    uint64_t movieSeen_ = ~0ull;
+    kernel::MoviePath moviePath_;
+    std::unique_ptr<MovieStream> movieStream_;
+    ComPtr<ID3D12Resource> movieImage_;
+    std::chrono::steady_clock::time_point movieTick_;
+    double movieTime_ = 0;
+    int movieFrame_ = -1, movieUploads_ = 0;
+    bool moviePlaying_ = false;
+    bool BlitMovie(const float* uv);
     // frame interpolation: each draw's uploaded geometry this frame, by draw order, for the replay to reuse
     struct GeoRec {
         bool valid = false;
@@ -963,6 +973,8 @@ bool D3D12Backend::CreateDevice() {
     DXGI_ADAPTER_DESC1 ad{};
     if (adapter) adapter->GetDesc1(&ad);
     app::video::vendor=ad.VendorId;
+    // Warm the decoder during startup so the first logo frame is ready on time.
+    if (kernel::startupMovie) movieStream_ = std::make_unique<MovieStream>(*kernel::startupMovie);
     LOGR("D3D12 adapter: %ls", adapter ? ad.Description : L"default");
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -2017,6 +2029,20 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
     sv.Texture2D.MipLevels = 1;
     TextureDesc d;
     if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return nullptr;
+    if (d.format == 0x24 && d.width == 640 && d.height == 480) {
+        auto request = kernel::movieRequest.load();
+        if (request && request != moviePath_) {
+            if (movieImage_) CurrentFrame().garbage.push_back(std::move(movieImage_));
+            if (moviePath_ || !movieStream_ || !kernel::startupMovie || *request != *kernel::startupMovie)
+                movieStream_ = std::make_unique<MovieStream>(*request);
+            moviePath_ = std::move(request);
+            moviePlaying_ = false;
+            movieFrame_ = -1;
+            movieUploads_ = 0;
+            movieTime_ = 0;
+        }
+        if (request || moviePath_) movieSeen_ = presents_;
+    }
     const FormatInfo& fi = Format(d.format);
     info.kind = TextureKind(d);
     info.rect = d.linear;
@@ -3261,6 +3287,46 @@ void D3D12Backend::UploadGammaRamp() {
     cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
 }
 
+bool D3D12Backend::BlitMovie(const float* uv) {
+    // Interpolation may present twice between guest movie draws.
+    if (!moviePath_) {
+        if (presents_ > 1200) movieStream_.reset();
+        return false;
+    }
+    if (presents_ - movieSeen_ > 2 || kernel::movieRequest.load() != moviePath_) {
+        LOGR("Movie mod: released after frame %d, %d uploads", movieFrame_, movieUploads_);
+        if (movieImage_) CurrentFrame().garbage.push_back(std::move(movieImage_));
+        movieStream_.reset();
+        return false;
+    }
+    auto now = std::chrono::steady_clock::now();
+    if (moviePlaying_) {
+        double dt = std::chrono::duration<double>(now - movieTick_).count();
+        movieTime_ += dt > .25 ? .016667 : dt;
+    }
+    movieTick_ = now;
+    moviePlaying_ = true;
+    int index = int(movieTime_ * 30000 / 1001);
+    if (index > movieFrame_) {
+        MovieStream::Frame frame{-1, {}};
+        bool live = movieStream_->take(index, frame);
+        if (frame.index >= 0) {
+            auto tex = CreatePixelTexture(frame.pixels, 1920 * 4, 1920, 1080);
+            if (movieImage_) CurrentFrame().garbage.push_back(std::move(movieImage_));
+            movieImage_ = std::move(tex);
+            movieFrame_ = frame.index;
+            movieUploads_++;
+        } else if (!live && movieFrame_ < 0) {
+            LOGR("Movie mod: decoder unavailable or invalid MP4, using VP6");
+            movieStream_.reset();
+            return false;
+        }
+    }
+    if (!movieImage_ || index > movieFrame_ + 3) return false;
+    Blit(movieImage_.Get(), DXGI_FORMAT_B8G8R8A8_UNORM, uv, {.gamma = gamma_});
+    return true;
+}
+
 void D3D12Backend::BlitFrame(Target& t) {
     // 16:9 when the console reports a widescreen display, else 4:3
     bool wide = app::Widescreen();
@@ -3275,6 +3341,7 @@ void D3D12Backend::BlitFrame(Target& t) {
     cl_->RSSetViewports(1, &vp);
     cl_->RSSetScissorRects(1, &scissor);
     Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    if (movieStream_ && BlitMovie(uv)) return;
     Blit(t.res.Get(), t.fmt, uv, {.gamma = gamma_});
 }
 

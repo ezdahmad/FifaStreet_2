@@ -52,6 +52,19 @@ HD HUD Textures 2x
 HD Menu Textures 2x
 ~~~
 
+## Cinematic mods
+
+Place your own H.264 MP4s under `mods/HD Cinematics/data/movies/` and add `HD Cinematics` on its own line in `mods/active.txt`. Restart the game. The first active folder providing a given movie wins. Remove the line to disable the pack.
+
+| Movie | MP4 filename | Frames at 30000/1001 fps |
+| --- | --- | ---: |
+| EA Sports BIG (English) | `eabign.mp4` | 157 |
+| Intro before Press Start | `intron.mp4` | 1800 |
+
+Use 1920×1080 progressive video, square pixels, 8-bit 4:2:0, and a constant 30000/1001 fps. Match the original running time. The original VP6 controls sound and skipping, so the MP4 can be silent. Keep `LaunchVideo.dll` beside the game executable. The decoder uses Windows Media Foundation with a hardware path and a software fallback. If no replacement is active or decoding fails, the game can still display the original video.
+
+Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decoder and frame count. The release includes playback support. Supply movie files separately.
+
 ## Backups and troubleshooting (1.3)
 
 - **SaveBackups/hdd** keeps up to five snapshots. The game checks for changed saves at startup and on a clean exit. Failed writes skip the exit backup. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot's **E** folder into **hdd**.
