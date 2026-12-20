@@ -25,13 +25,14 @@ def package_textures(hd_mods, output):
     """Leave existing mod lists untouched when players extract this ZIP."""
     pack = 'HD Texture Mod'
     output.mkdir(parents=True, exist_ok=True)
-    path = output / 'FifaStreet2-Remade-2.1.1-HD-Texture-Mod.zip'
-    files = {f'mods/{pack}/data/{item}': pack_data(hd_mods, pack) / item for item in HD_PACKS[pack]}
+    version = '2.1.2'
+    path = output / f'FifaStreet2-Remade-{version}-HD-Texture-Mod.zip'
+    files = {f'{pack}/data/{item}': pack_data(hd_mods, pack) / item for item in HD_PACKS[pack]}
     for item in HD_PACKS['HD Cinematics']:
         source = pack_data(hd_mods, pack) / item
         if not source.is_file():
             source = pack_data(hd_mods, 'HD Cinematics') / item
-        files[f'mods/{pack}/data/{item}'] = source
+        files[f'{pack}/data/{item}'] = source
     for source in files.values():
         if not source.is_file() or not source.stat().st_size:
             raise FileNotFoundError(source)
@@ -39,12 +40,13 @@ def package_textures(hd_mods, output):
         for name, source in files.items():
             archive.write(source, name, compress_type=zipfile.ZIP_STORED if name.endswith(".mp4") else zipfile.ZIP_DEFLATED)
         archive.writestr('INSTALL-HD-Texture-Mod.txt',
-                         'HD Texture Mod 2.1.1 for FIFA Street 2 Remade\n'
-                         'Includes HD textures and both 1080p videos (EA Sports BIG and the game intro).\n\n'
-                         '1. Close the game. Extract the ZIP into the folder containing FIFAStreet2.exe.\n'
-                         '2. Open or create mods/active.txt. Replace the old HD UI Textures entry or add this line once\n\n'
+                         f'HD Texture Mod {version} for FIFA Street 2 Remade\n'
+                         'Includes HD textures and both 1080p intro videos.\n\n'
+                         '1. Extract the ZIP.\n'
+                         '2. Move the "HD Texture Mod" folder into the mods folder next to FIFAStreet2.exe.\n'
+                         '3. Open or create mods/active.txt. Add this line once and save the file.\n\n'
                          'HD Texture Mod\n\n'
-                         '3. Remove any old HD Cinematics entry to avoid duplicate videos. Start the game.\n')
+                         '4. Launch the game and enjoy!\n')
     with zipfile.ZipFile(path) as archive:
         if archive.testzip() is not None or len(archive.namelist()) != len(files) + 1:
             raise ValueError('Texture ZIP verification failed')

@@ -37,15 +37,21 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 
 ## HD Texture Mod
 
-**[Download the optional HD Texture Mod 2.1.1](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.1.1/FifaStreet2-Remade-2.1.1-HD-Texture-Mod.zip)** (646 MB, textures and both clips)
+**[Download the optional HD Texture Mod 2.1.2](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.1.1/FifaStreet2-Remade-2.1.2-HD-Texture-Mod.zip)** (646 MB, textures and both clips)
 
-1. Close the game. Extract the texture ZIP into the folder containing `FIFAStreet2.exe`.
-2. Open or create `mods/active.txt`. Add `HD Texture Mod` on its own line. Remove any old `HD UI Textures` and `HD Cinematics` lines. One entry enables everything.
-3. Start the game. To disable the mod later, put `#` before its name and restart.
+1. Extract the ZIP.
+2. Move the `HD Texture Mod` folder into the `mods` folder next to `FIFAStreet2.exe`.
+3. Open or create `mods/active.txt`. Add this line once and save the file.
 
-Version 2.1.1 aligns the shadows behind the copyright and maintainer credit on the title screen. It also refreshes all 359 menu portraits, including Kaká, and softens the main menu highlight. It fixes the yellow Adidas top thumbnail, portrait placement in Upgrade Skills and the Trick Book highlight.
+   ```text
+   HD Texture Mod
+   ```
 
-Already using the mod? Extract the new ZIP over it and keep your existing `HD Texture Mod` entry. The game ZIP already includes 4x text. Textures for 3D models are planned.
+4. Launch the game and enjoy!
+
+The mod aligns the shadows behind the copyright and maintainer credit on the title screen. It also refreshes all 359 menu portraits, including Kaká, and softens the main menu highlight. It fixes the yellow Adidas top thumbnail, portrait placement in Upgrade Skills and the Trick Book highlight.
+
+Already using the combined 2.1.1 mod? You can keep it. Version 2.1.2 simplifies installation and contains the same textures and clips. The game ZIP already includes 4x text. Textures for 3D models are planned.
 
 ## Display & Graphics
 
