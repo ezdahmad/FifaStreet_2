@@ -1,6 +1,8 @@
 # FIFA Street 2 Remade
 
-**[Optional HD Texture Mod](#hd-texture-mod)** Â· **Built-in 4Ã— text** Â· **Up to 120 FPS**
+**[Optional HD Texture Mod](#hd-texture-mod)** | **Built-in 4x text** | **Up to 120 FPS**
+
+**Every HD texture in the mod was remade from scratch.** The artwork was rebuilt to match the original game without upscaling the original textures.
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
@@ -14,7 +16,7 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 2. Put your **USA Xbox ISO** in the **assets** folder.
 3. Open **FIFAStreet2.exe** and press **Enter** or **A** when setup finishes.
 
-**Optional upgrade** — [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork.
+**Optional upgrade** - [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork.
 
 ![FIFA Street 2 Remade main menu](docs/main-menu.png)
 
@@ -22,7 +24,7 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 
 | Feature | What you get |
 | --- | --- |
-| Text | Built-in 4× fonts for menus, overlays and the HUD, including widescreen layouts |
+| Text | Built-in 4x fonts for menus, overlays and the HUD, including widescreen layouts |
 | Motion | 60 FPS gameplay with optional interpolation to 120 FPS, a clearer player indicator and less shadow flicker |
 | Display | Borderless at desktop resolution by default, plus windowed and fullscreen modes |
 | Venues | Fixes for the flashing banners at Barra Beach and the diagonal seam in London |
@@ -38,7 +40,7 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 2. Open or create `mods/active.txt`. Add `HD Texture Mod` on its own line. Replace the old `HD UI Textures` entry if present.
 3. Start the game. To disable the mod later, put `#` before its name and restart.
 
-This download covers 2D artwork. The game ZIP already includes 4× text. Textures for 3D models are planned.
+This download covers 2D artwork. The game ZIP already includes 4x text. Textures for 3D models are planned.
 
 ## Display & Graphics
 
@@ -58,9 +60,9 @@ Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, *
 
 ## Saves and troubleshooting
 
-- **Restore a save** — Close the game and back up `hdd`. Copy the `E` folder from a snapshot in `SaveBackups/hdd` into `hdd`.
-- **Repair a build** — Keep `compiler.zip`, `compiler.sha256` and the `resources` folder beside the EXE. The game can restore missing compiler files offline.
-- **Find a problem** — Check `logs/fifast2.log` for runtime details or `logs/compile.log` if setup fails. Review crash reports in `CrashDumps` before sharing them.
+- **Restore a save** - Close the game and back up `hdd`. Copy the `E` folder from a snapshot in `SaveBackups/hdd` into `hdd`.
+- **Repair a build** - Keep `compiler.zip`, `compiler.sha256` and the `resources` folder beside the EXE. The game can restore missing compiler files offline.
+- **Find a problem** - Check `logs/fifast2.log` for runtime details or `logs/compile.log` if setup fails. Review crash reports in `CrashDumps` before sharing them.
 
 ## Roadmap
 
