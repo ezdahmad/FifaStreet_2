@@ -6,7 +6,8 @@ Players only need the [standalone release](https://github.com/ezdahmad/FifaStree
 
 1. Install Visual Studio C++ Build Tools with Clang, CMake and Ninja, plus Git and Python 3.11 or newer.
 2. From the checkout, run the SDK download script below and place your own USA Xbox executable at **assets/default.xbe**.
-3. Run **build.bat** and **release.bat** from the repository root.
+3. [Build the required FFmpeg SDK](video/README.md) in Linux or WSL and place it in **build/ffmpeg**.
+4. Run **build.bat** and **release.bat** from the repository root.
 
 ~~~powershell
 powershell -ExecutionPolicy Bypass -File scripts\download-sdks.ps1

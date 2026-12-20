@@ -1,123 +1,106 @@
+// Windows bridge for the existing game ABI. No system codec dependencies.
 #define NOMINMAX
 #include <windows.h>
-#include <mfapi.h>
-#include <mfidl.h>
-#include <mfreadwrite.h>
-#include <d3d11.h>
-#include <d3d10.h>
-#include <wrl/client.h>
-#include <cstring>
-using Microsoft::WRL::ComPtr;
-struct Stream {
-    ComPtr<IMFSourceReader> reader;
-    ComPtr<IMFDXGIDeviceManager> manager;
-    ComPtr<ID3D11Device> device;
-    bool mf = false, com = false;
-    ~Stream() {
-        reader.Reset();
-        manager.Reset();
-        device.Reset();
-        if (mf)
-            MFShutdown();
-        if (com)
-            CoUninitialize();
+#include <memory>
+#include <string>
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+namespace {
+struct Movie {
+    HMODULE module = nullptr;
+    void *stream = nullptr;
+    int (*next)(void *, unsigned char *) = nullptr;
+    void (*close)(void *) = nullptr;
+    std::wstring logPath;
+    std::string file;
+    unsigned frames = 0;
+
+    ~Movie() {
+        if (stream)
+            close(stream);
+        if (module)
+            FreeLibrary(module);
     }
-    bool open(const wchar_t *name, bool gpu) {
-        HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        com = SUCCEEDED(hr);
-        if (!com && hr != RPC_E_CHANGED_MODE)
-            return false;
-        mf = SUCCEEDED(MFStartup(MF_VERSION));
-        if (!mf)
-            return false;
-        ComPtr<IMFAttributes> at;
-        if (FAILED(MFCreateAttributes(&at, 6)))
-            return false;
-        at->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);
-        if (gpu) {
-            UINT token;
-            if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                                         D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                                         nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr)))
-                return false;
-            ComPtr<ID3D10Multithread> mt;
-            if (FAILED(device.As(&mt)))
-                return false;
-            mt->SetMultithreadProtected(TRUE);
-            if (FAILED(MFCreateDXGIDeviceManager(&token, &manager)) ||
-                FAILED(manager->ResetDevice(device.Get(), token)))
-                return false;
-            at->SetUnknown(MF_SOURCE_READER_D3D_MANAGER, manager.Get());
-            at->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+
+    void log(const char *event) const noexcept {
+        char line[1024];
+        SYSTEMTIME now;
+        GetSystemTime(&now);
+        int n = _snprintf_s(line, sizeof(line), _TRUNCATE,
+            "%04u-%02u-%02uT%02u:%02u:%02uZ FFmpeg: %s (frames=%u) %.640s\r\n",
+            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
+            event, frames, file.c_str());
+        if (n <= 0)
+            return;
+        OutputDebugStringA(line);
+        HANDLE out = CreateFileW(logPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (out != INVALID_HANDLE_VALUE) {
+            DWORD written;
+            WriteFile(out, line, DWORD(n), &written, nullptr);
+            CloseHandle(out);
         }
-        if (FAILED(MFCreateSourceReaderFromURL(name, at.Get(), &reader)))
-            return false;
-        const DWORD video = MF_SOURCE_READER_FIRST_VIDEO_STREAM;
-        reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
-        if (FAILED(reader->SetStreamSelection(video, TRUE)))
-            return false;
-        ComPtr<IMFMediaType> fmt;
-        if (FAILED(MFCreateMediaType(&fmt)))
-            return false;
-        fmt->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        fmt->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-        if (FAILED(reader->SetCurrentMediaType(video, nullptr, fmt.Get())))
-            return false;
-        ComPtr<IMFMediaType> out;
-        UINT32 w, h, n, d;
-        return SUCCEEDED(reader->GetCurrentMediaType(video, &out)) &&
-               SUCCEEDED(MFGetAttributeSize(out.Get(), MF_MT_FRAME_SIZE, &w, &h)) && w == 1920 && h == 1080 &&
-               SUCCEEDED(MFGetAttributeRatio(out.Get(), MF_MT_FRAME_RATE, &n, &d)) && n == 30000 && d == 1001;
-    }
-    int next(unsigned char *dst) {
-        for (int tries = 0; tries < 12; tries++) {
-            DWORD flags = 0;
-            ComPtr<IMFSample> sm;
-            if (FAILED(
-                    reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, nullptr, &sm)) ||
-                flags & MF_SOURCE_READERF_ERROR)
-                return 0;
-            if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
-                ComPtr<IMFMediaType> current;
-                UINT32 w, h;
-                if (FAILED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, &current)) ||
-                    FAILED(MFGetAttributeSize(current.Get(), MF_MT_FRAME_SIZE, &w, &h)) || w != 1920 || h != 1080)
-                    return 0;
-            }
-            if (!sm) {
-                if (flags & MF_SOURCE_READERF_ENDOFSTREAM)
-                    return 0;
-                continue;
-            }
-            ComPtr<IMFMediaBuffer> buf;
-            if (FAILED(sm->GetBufferByIndex(0, &buf)))
-                return 0;
-            ComPtr<IMF2DBuffer> surface;
-            ComPtr<IMFDXGIBuffer> dx;
-            if (FAILED(buf.As(&surface)))
-                return 0;
-            BYTE *row;
-            LONG stride;
-            if (FAILED(surface->Lock2D(&row, &stride)))
-                return 0;
-            if (!row || (stride < 7680 && stride > -7680)) {
-                surface->Unlock2D();
-                return 0;
-            }
-            for (int y = 0; y < 1080; y++)
-                memcpy(dst + y * 7680, row + y * stride, 7680);
-            surface->Unlock2D();
-            return SUCCEEDED(buf.As(&dx)) ? 2 : 1;
-        }
-        return 0;
     }
 };
-extern "C" __declspec(dllexport) Stream *MovieOpen(const wchar_t *file, int hw) {
-    auto s = new Stream;
-    if (s->open(file, hw != 0))
-        return s;
-    delete s;
+}
+
+extern "C" __declspec(dllexport) void *MovieOpenFFmpeg(const wchar_t *path) try {
+    if (!path)
+        return nullptr;
+    std::wstring dir(32768, L'\0');
+    DWORD size = GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase), dir.data(), DWORD(dir.size()));
+    if (!size || size >= dir.size())
+        return nullptr;
+    dir.resize(size);
+    dir.resize(dir.find_last_of(L"\\/") + 1);
+    auto m = std::make_unique<Movie>();
+    CreateDirectoryW((dir + L"logs").c_str(), nullptr);
+    m->logPath = dir + L"logs\\video.log";
+    int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, nullptr, 0, nullptr, nullptr);
+    std::string utf8(len, '\0');
+    if (!len || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1, utf8.data(), len, nullptr, nullptr)) {
+        m->log("ERROR invalid file path");
+        return nullptr;
+    }
+    m->file = utf8.substr(utf8.find_last_of("\\/") + 1);
+    m->module = LoadLibraryExW((dir + L"ffmpeg\\Decoder.dll").c_str(), nullptr,
+                               LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!m->module) {
+        m->log("ERROR cannot load Decoder.dll or its dependencies");
+        return nullptr;
+    }
+    auto open = reinterpret_cast<void *(*)(const char *)>(GetProcAddress(m->module, "FFOpen"));
+    m->next = reinterpret_cast<decltype(m->next)>(GetProcAddress(m->module, "MovieNext"));
+    m->close = reinterpret_cast<decltype(m->close)>(GetProcAddress(m->module, "MovieClose"));
+    if (!open || !m->next || !m->close) {
+        m->log("ERROR incompatible decoder");
+        return nullptr;
+    }
+    m->stream = open(utf8.c_str());
+    if (!m->stream) {
+        m->log("ERROR could not open or validate MP4");
+        return nullptr;
+    }
+    m->log("initialized");
+    return m.release();
+} catch (...) {
     return nullptr;
 }
-extern "C" __declspec(dllexport) int MovieNext(Stream *s, unsigned char *dst) { return s->next(dst); }
-extern "C" __declspec(dllexport) void MovieClose(Stream *s) { delete s; }
+
+// Older executables retry with 0 if the first attempt fails. Never retry.
+extern "C" __declspec(dllexport) void *MovieOpen(const wchar_t *path, int firstAttempt) {
+    return firstAttempt ? MovieOpenFFmpeg(path) : nullptr;
+}
+extern "C" __declspec(dllexport) int MovieNext(Movie *m, unsigned char *dst) {
+    if (!m || !dst)
+        return 0;
+    int result = m->next(m->stream, dst);
+    if (result <= 0) {
+        m->log(result < 0 || !m->frames ? "ERROR decode failed" : "end of stream");
+        return 0;
+    }
+    if (++m->frames == 1)
+        m->log("first frame decoded");
+    return 1;
+}
+extern "C" __declspec(dllexport) void MovieClose(Movie *m) { delete m; }

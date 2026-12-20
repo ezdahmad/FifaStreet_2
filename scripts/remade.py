@@ -4,7 +4,7 @@ import hashlib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = 'FifaStreet2-Remade-2.0.0-win64.zip'
+NAME = 'FifaStreet2-Remade-2.1.1-win64.zip'
 
 
 HD_PACKS = {
@@ -25,7 +25,7 @@ def package_textures(hd_mods, output):
     """Leave existing mod lists untouched when players extract this ZIP."""
     pack = 'HD Texture Mod'
     output.mkdir(parents=True, exist_ok=True)
-    path = output / 'FifaStreet2-Remade-2.1.0-HD-Texture-Mod.zip'
+    path = output / 'FifaStreet2-Remade-2.1.1-HD-Texture-Mod.zip'
     files = {f'mods/{pack}/data/{item}': pack_data(hd_mods, pack) / item for item in HD_PACKS[pack]}
     for item in HD_PACKS['HD Cinematics']:
         source = pack_data(hd_mods, pack) / item
@@ -39,7 +39,7 @@ def package_textures(hd_mods, output):
         for name, source in files.items():
             archive.write(source, name, compress_type=zipfile.ZIP_STORED if name.endswith(".mp4") else zipfile.ZIP_DEFLATED)
         archive.writestr('INSTALL-HD-Texture-Mod.txt',
-                         'HD Texture Mod 2.1.0 for FIFA Street 2 Remade\n'
+                         'HD Texture Mod 2.1.1 for FIFA Street 2 Remade\n'
                          'Includes HD textures and both 1080p videos (EA Sports BIG and the game intro).\n\n'
                          '1. Close the game. Extract the ZIP into the folder containing FIFAStreet2.exe.\n'
                          '2. Open or create mods/active.txt. Replace the old HD UI Textures entry or add this line once\n\n'
@@ -61,11 +61,15 @@ def package(stage, output, hd_mods=None):
         files[name] = source
 
     for name in ('FIFAStreet2.exe', 'LaunchVideo.dll', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll',
-                 'nvngx_dlss.dll', 'libxess.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll',
+                 'nvngx_dlss.dll', 'libxess.dll', 'msvcp140.dll', 'msvcp140_atomic_wait.dll',
+                 'vcruntime140.dll', 'vcruntime140_1.dll',
                  'compiler/FIFAStreet2.lib', 'compiler/clang.exe', 'compiler/lld-link.exe',
                  'compiler/xbe_recomp.exe', 'compiler/LLVM-LICENSE.txt', 'compiler/msvcp140.dll',
                  'compiler/vcruntime140.dll', 'compiler/vcruntime140_1.dll', 'compiler/config/game.toml'):
         include(name, stage / name)
+    for name in ('Decoder.dll', 'avcodec-62.dll', 'avformat-62.dll', 'avutil-60.dll', 'swscale-9.dll',
+                 'COPYING.LGPLv2.1', 'ffmpeg-8.1.4.tar.xz', 'build-ffmpeg.sh'):
+        include('ffmpeg/' + name, stage / 'ffmpeg' / name)
     for pattern in ('compiler/include/cpu/*.h', 'compiler/include/freestanding/*', 'compiler/xdk/*/layout.toml'):
         for p in (stage / 'compiler').glob(pattern.removeprefix('compiler/')):
             if p.is_file():

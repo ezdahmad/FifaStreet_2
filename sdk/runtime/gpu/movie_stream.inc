@@ -20,38 +20,36 @@ struct MovieStream {
             auto dll = LoadLibraryExW((app::ExeDir() / L"LaunchVideo.dll").c_str(), nullptr,
                                       LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR);
             if (dll) {
-                auto open = (void *(*)(const wchar_t *, int))GetProcAddress(dll, "MovieOpen");
+                auto open = (void *(*)(const wchar_t *))GetProcAddress(dll, "MovieOpenFFmpeg");
                 auto next = (int (*)(void *, uint8_t *))GetProcAddress(dll, "MovieNext");
                 auto close = (void (*)(void *))GetProcAddress(dll, "MovieClose");
-                if (open && next && close)
-                    for (int hw = 1; hw >= 0; --hw) {
-                        void *source = open(file.c_str(), hw);
-                        if (!source)
-                            continue;
-                        int n = 0;
-                        for (;; n++) {
-                            {
-                                std::unique_lock guard(lock);
-                                ready.wait(guard, [this] { return stop || frames.size() < 4; });
-                                if (stop)
-                                    break;
-                            }
-                            Frame frame{n, std::vector<uint8_t>(1920 * 1080 * 4)};
-                            int mode = next(source, frame.pixels.data());
-                            if (!mode)
+                void *source = open && next && close ? open(file.c_str()) : nullptr;
+                if (source) {
+                    int n = 0;
+                    for (;; n++) {
+                        {
+                            std::unique_lock guard(lock);
+                            ready.wait(guard, [this] { return stop || frames.size() < 4; });
+                            if (stop)
                                 break;
-                            if (n == 0)
-                                LOGR("Movie mod: 1080p ready (%s)", mode == 2 ? "DXGI" : "CPU");
-                            {
-                                std::lock_guard guard(lock);
-                                frames.push_back(std::move(frame));
-                            }
                         }
-                        close(source);
-                        if (n)
+                        Frame frame{n, std::vector<uint8_t>(1920 * 1080 * 4)};
+                        if (!next(source, frame.pixels.data()))
                             break;
+                        if (n == 0)
+                            LOGR("Movie mod: FFmpeg decoded first 1080p frame");
+                        {
+                            std::lock_guard guard(lock);
+                            frames.push_back(std::move(frame));
+                        }
                     }
+                    close(source);
+                } else {
+                    LOGR("Movie mod: FFmpeg unavailable or MP4 rejected");
+                }
                 FreeLibrary(dll);
+            } else {
+                LOGR("Movie mod: could not load LaunchVideo.dll");
             }
             std::lock_guard guard(lock);
             done = true;

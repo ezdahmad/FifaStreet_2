@@ -65,7 +65,7 @@ Both upscaled 1080p clips are included in `mods/HD Texture Mod/data/movies/`. No
 | EA Sports BIG (English) | `eabign.mp4` | 157 |
 | Intro before Press Start | `intron.mp4` | 1800 |
 
-Use 1920 x 1080 progressive video, square pixels, 8-bit 4:2:0, and a constant 30000/1001 fps. Match the original running time. The original VP6 controls sound and skipping, so the MP4 can be silent. Keep `LaunchVideo.dll` beside the game executable. The decoder uses Windows Media Foundation with a hardware path and a software fallback. If no replacement is active or decoding fails, the game can still display the original video.
+Use 1920 x 1080 progressive video, square pixels, 8-bit 4:2:0, and a constant 30000/1001 fps. Match the original running time. The original VP6 controls sound and skipping, so the MP4 can be silent. Keep `LaunchVideo.dll` beside the game executable. FFmpeg is the only MP4 decoder. Keep the entire `ffmpeg` folder beside `LaunchVideo.dll`. Check `logs/video.log` for “first frame decoded” and the clip filename. If an MP4 is unavailable or fails to decode, the original VP6 video can still appear.
 
 Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decoder and frame count.
 

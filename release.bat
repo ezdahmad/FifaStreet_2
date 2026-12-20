@@ -26,8 +26,14 @@ mkdir "%P%\assets" "%P%\licenses"
 copy /y "%OUT%\%GAME_EXE%.exe" "%P%\" >nul || exit /b 1
 robocopy "%OUT%\compiler" "%P%\compiler" /e /xd work /njh /njs /nfl /ndl >nul
 copy /y "%OUT%\LaunchVideo.dll" "%P%\" >nul || exit /b 1
+mkdir "%P%\ffmpeg"
+for %%f in (Decoder.dll avcodec-62.dll avformat-62.dll avutil-60.dll swscale-9.dll COPYING.LGPLv2.1 ffmpeg-8.1.4.tar.xz build-ffmpeg.sh) do (
+    copy /y "%OUT%\ffmpeg\%%f" "%P%\ffmpeg\" >nul || exit /b 1
+)
 for %%f in (nvngx_dlss.dll amd_fidelityfx_loader_dx12.dll amd_fidelityfx_upscaler_dx12.dll libxess.dll) do copy /y "%OUT%\%%f" "%P%\" >nul
-for %%f in (msvcp140 vcruntime140 vcruntime140_1) do copy /y "%VCRUNTIME%\%%f.dll" "%P%\" >nul
+for %%f in (msvcp140 msvcp140_atomic_wait vcruntime140 vcruntime140_1) do (
+    copy /y "%VCRUNTIME%\%%f.dll" "%P%\" >nul || exit /b 1
+)
 copy /y README.md "%P%\" >nul
 copy /y LICENSE "%P%\LICENSE.txt" >nul
 copy /y "%SDK%\THIRD_PARTY.txt" "%P%\" >nul

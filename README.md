@@ -12,7 +12,7 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 
 ## Play
 
-1. Extract the [Windows game ZIP](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.0.0/FifaStreet2-Remade-2.0.0-win64.zip).
+1. Extract the [Windows game ZIP](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.1.1/FifaStreet2-Remade-2.1.1-win64.zip).
 2. Open **FIFAStreet2.exe** and select your **FIFA Street 2 USA Xbox ISO**.
 
 Easy Setup remembers your ISO and starts the game automatically after the first build. Keep the ISO in place. If you already have it in `assets`, the game finds it automatically.
@@ -37,13 +37,13 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 
 ## HD Texture Mod
 
-**[Download the optional HD Texture Mod 2.1.0](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.0.0/FifaStreet2-Remade-2.1.0-HD-Texture-Mod.zip)** (646 MB, textures and both clips)
+**[Download the optional HD Texture Mod 2.1.1](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.1.1/FifaStreet2-Remade-2.1.1-HD-Texture-Mod.zip)** (646 MB, textures and both clips)
 
 1. Close the game. Extract the texture ZIP into the folder containing `FIFAStreet2.exe`.
 2. Open or create `mods/active.txt`. Add `HD Texture Mod` on its own line. Remove any old `HD UI Textures` and `HD Cinematics` lines. One entry enables everything.
 3. Start the game. To disable the mod later, put `#` before its name and restart.
 
-Version 2.1.0 refreshes all 359 menu portraits, including Kaká, and softens the main menu highlight. It also fixes the yellow Adidas top thumbnail, portrait placement in Upgrade Skills and the Trick Book highlight.
+Version 2.1.1 aligns the shadows behind the copyright and maintainer credit on the title screen. It also refreshes all 359 menu portraits, including Kaká, and softens the main menu highlight. It fixes the yellow Adidas top thumbnail, portrait placement in Upgrade Skills and the Trick Book highlight.
 
 Already using the mod? Extract the new ZIP over it and keep your existing `HD Texture Mod` entry. The game ZIP already includes 4x text. Textures for 3D models are planned.
 
@@ -61,7 +61,7 @@ The **HD Texture Mod** includes both opening videos in 16:9. The game keeps its 
 
 ## How to update
 
-**Already on 2.0.0?** Download the Windows ZIP again for Easy Setup. The version number stayed the same.
+**Updating to 2.1.1?** Keep the bundled `ffmpeg` folder beside the game. Update the optional HD Texture Mod separately for the title screen shadow fixes.
 
 Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, **SaveBackups**, **settings.toml**, **mods** and **assets** from your old folder if present. Open **FIFAStreet2.exe** and check your saves before removing the backup.
 
