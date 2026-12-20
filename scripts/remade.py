@@ -25,7 +25,7 @@ def package_textures(hd_mods, output):
     """Provide a ready-to-use mod list beside the combined pack."""
     pack = 'HD Texture Mod'
     output.mkdir(parents=True, exist_ok=True)
-    version = '2.1.2'
+    version = '2.1.3'
     path = output / f'FifaStreet2-Remade-{version}-HD-Texture-Mod.zip'
     files = {f'{pack}/data/{item}': pack_data(hd_mods, pack) / item for item in HD_PACKS[pack]}
     for item in HD_PACKS['HD Cinematics']:
