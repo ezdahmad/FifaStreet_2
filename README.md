@@ -19,7 +19,9 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 
 **Optional upgrade** - [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork. It also includes **two 1080p clips**, EA Sports BIG and the FIFA Street 2 intro.
 
-![FIFA Street 2 Remade main menu](docs/main-menu.png)
+![FIFA Street 2 Remade main menu](docs/fs2-1.jpg)
+
+![Brazil versus England in FIFA Street 2 Remade](docs/fs2-2.jpg)
 
 ## What changed
 

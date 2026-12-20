@@ -70,7 +70,7 @@ def package(stage, output, hd_mods=None):
         for p in (stage / 'compiler').glob(pattern.removeprefix('compiler/')):
             if p.is_file():
                 include(p.relative_to(stage).as_posix(), p)
-    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/main-menu.png', 'docs/Player-guide.md', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
+    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/fs2-1.jpg', 'docs/fs2-2.jpg', 'docs/Player-guide.md', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
         include(name, ROOT / name)
     for name in ('resources/fonts/fonts.big', 'resources/fonts/widescrn.big', 'resources/fonts/startup.bgra'):
         include(name, ROOT / name)
