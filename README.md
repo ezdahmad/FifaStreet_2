@@ -1,8 +1,10 @@
 # FIFA Street 2 Remade
 
-**[Optional HD Texture Mod](#hd-texture-mod)** · **Built-in 4× text** · **Up to 120 FPS**
+**[Optional HD Texture Mod](#hd-texture-mod)** Â· **Built-in 4Ã— text** Â· **Up to 120 FPS**
 
-The HD Texture Mod upgrades menus, button prompts, portraits, loading screens and the in-game HUD. It is a separate download. The game includes sharp text without any mods.
+FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
+
+[Download the game](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [HD Texture Mod](#hd-texture-mod) | [Update](#how-to-update) | [Graphics](#display--graphics) | [Mods](#mods) | [Roadmap](#roadmap)
 
 Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 
@@ -12,21 +14,57 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 2. Put your **USA Xbox ISO** in the **assets** folder.
 3. Open **FIFAStreet2.exe** and press **Enter** or **A** when setup finishes.
 
+**Optional upgrade** — [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork.
+
+![FIFA Street 2 Remade main menu](docs/main-menu.png)
+
+## What changed
+
+| Feature | What you get |
+| --- | --- |
+| Text | Built-in 4× fonts for menus, overlays and the HUD, including widescreen layouts |
+| Motion | 60 FPS gameplay with optional interpolation to 120 FPS, a clearer player indicator and less shadow flicker |
+| Display | Borderless at desktop resolution by default, plus windowed and fullscreen modes |
+| Venues | Fixes for the flashing banners at Barra Beach and the diagonal seam in London |
+| Menus | Xbox button prompts and Exit to Desktop below Radio Stations |
+| Startup | A clean transition to EA Sports BIG and support for 1080p replacement videos |
+| Saves | Up to five automatic backups of changed saves |
+
 ## HD Texture Mod
 
-**[Download the optional HD Texture Mod](https://github.com/ezdahmad/FifaStreet_2/releases/tag/remade-v2.0.0)**
+**[Download the optional HD Texture Mod](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.0.0/FifaStreet2-Remade-2.0.0-HD-Texture-Mod.zip)** (292 MB)
 
-Close the game and extract the texture ZIP into the folder containing `FIFAStreet2.exe`. Open or create `mods/active.txt` and add `HD Texture Mod` on its own line. Replace the old `HD UI Textures` entry if present.
+1. Close the game. Extract the texture ZIP into the folder containing `FIFAStreet2.exe`.
+2. Open or create `mods/active.txt`. Add `HD Texture Mod` on its own line. Replace the old `HD UI Textures` entry if present.
+3. Start the game. To disable the mod later, put `#` before its name and restart.
 
-![Main menu](docs/main-menu.png)
+This download covers 2D artwork. The game ZIP already includes 4× text. Textures for 3D models are planned.
+
+## Display & Graphics
+
+Press **F11** or open **Options > Options > Display & Graphics**. Use the arrow keys or D-pad to change resolution, render scale, texture filtering, VSync, VRR and frame interpolation. Compatible systems can also use DLSS, FSR or XeSS.
+
+Choose **Apply & Save** with **A** or **Enter**. Confirm again within 15 seconds to keep your changes. Press **B** or **Esc** to revert, or let the timer expire.
+
+## Mods
+
+Each pack has its own folder in `mods`. List one folder name per line in `mods/active.txt`. If two packs replace the same file, the first entry wins. Check `logs/mod-conflicts.txt` for conflicts.
+
+**HD Cinematics** supports custom 1080p H.264 videos while the game handles audio and skipping. Supply your own videos separately. See the [cinematic guide](docs/Player-guide.md#hd-cinematics) for filenames, timing and setup.
 
 ## How to update
 
 Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, **SaveBackups**, **settings.toml**, **mods** and **assets** from your old folder if present. Open **FIFAStreet2.exe** and check your saves before removing the backup.
 
+## Saves and troubleshooting
+
+- **Restore a save** — Close the game and back up `hdd`. Copy the `E` folder from a snapshot in `SaveBackups/hdd` into `hdd`.
+- **Repair a build** — Keep `compiler.zip`, `compiler.sha256` and the `resources` folder beside the EXE. The game can restore missing compiler files offline.
+- **Find a problem** — Check `logs/fifast2.log` for runtime details or `logs/compile.log` if setup fails. Review crash reports in `CrashDumps` before sharing them.
+
 ## Roadmap
 
-- Refine the HD textures and widescreen intro videos.
+- Refine the HD textures and other in-game videos.
 - Remake textures for 3D models.
 - Explore native versions for **Linux**, **Android** and **iOS**.
 
