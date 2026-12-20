@@ -43,7 +43,7 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 2. Open or create `mods/active.txt`. Add `HD Texture Mod` on its own line. Remove any old `HD UI Textures` and `HD Cinematics` lines. One entry enables everything.
 3. Start the game. To disable the mod later, put `#` before its name and restart.
 
-Version 2.1.0 refreshes all 359 menu portraits, including Kaká, and softens the main menu highlight. It also fixes the yellow Adidas top thumbnail and portrait placement in Upgrade Skills.
+Version 2.1.0 refreshes all 359 menu portraits, including Kaká, and softens the main menu highlight. It also fixes the yellow Adidas top thumbnail, portrait placement in Upgrade Skills and the Trick Book highlight.
 
 Already using the mod? Extract the new ZIP over it and keep your existing `HD Texture Mod` entry. The game ZIP already includes 4x text. Textures for 3D models are planned.
 
