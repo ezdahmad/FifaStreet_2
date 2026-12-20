@@ -1,5 +1,5 @@
 // Remade performance overlay. Toggle with F10 or start with FS2_OSD=1.
-//   "FPS 120.0 8.3 ms   CPU 31% 65°C   GPU 40% 60°C   VRAM 1.2/16.0 GB   RAM 15.4/31.9 GB"
+//   "FPS 120.0 8.3 ms   CPU 31% 65Â°C   GPU 40% 60Â°C   VRAM 1.2/16.0 GB   RAM 15.4/31.9 GB"
 // The frame rate is the runtime's count of presents, the in-between frames included; a temperature Windows does not
 // give is left out.
 #ifndef WIN32_LEAN_AND_MEAN
@@ -17,6 +17,11 @@
 #include <cstdlib>
 
 #include "osd_stats.h"
+#include "title_screen.h"
+#include "app/app.h"
+#include <imgui.h>
+#include <algorithm>
+#include <cmath>
 #include "remade_osd.h"
 
 namespace game {
@@ -50,7 +55,26 @@ bool OsdMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result
 }
 
 // renderer, each frame
+static void TitleCredit() {
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    const float h = std::min(screen.y, screen.x * (app::Widescreen() ? 9.f / 16.f : .75f));
+    if (h <= 0) return;
+    constexpr char text[] = "Maintained by @ezdahmad";
+    ImFont* font = ImGui::GetFont();
+    const float size = h * .027f;
+    const ImVec2 extent = font->CalcTextSizeA(size, screen.x, 0, text);
+    const float x = std::round((screen.x - extent.x) * .5f);
+    const float y = std::round(screen.y * .5f + h * .405f - extent.y * .5f);
+    const float edge = std::max(1.f, h / 1080.f);
+    auto* list = ImGui::GetBackgroundDrawList();
+    for (int i = -1; i <= 1; ++i)
+        for (int j = -1; j <= 1; ++j)
+            if (i || j) list->AddText(font, size, {x+i*edge, y+j*edge}, IM_COL32(12, 9, 6, 175), text);
+    list->AddText(font, size, {x,y}, IM_COL32(255, 246, 225, 239), text);
+}
+
 void OsdUi(double fps) {
+    if (titleScreen.load()) TitleCredit();
     using Clock = std::chrono::steady_clock;
     static const bool started = [] {
         g_shown = Wanted();

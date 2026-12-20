@@ -17,6 +17,7 @@
 #include "kernel/kernel.h"
 
 #include "app/app.h"
+#include "common/title_screen.h"
 #include <cstring>
 
 namespace {
@@ -66,6 +67,15 @@ void FifaMainMenu(X86Context& ctx, uint8_t* base) {
     const uint32_t big = X86_MEM32(ctx.esp);
     if (!big || ctx.eax <= big) return;
     auto* archive = base + big;
+    // BOOT 0900 is Press Start. Ignore background and shared font archives.
+    if (ctx.eax - big >= 64 && !std::memcmp(archive, "BIGF", 4)) {
+        const char* name = reinterpret_cast<const char*>(archive + 24);
+        if (!std::memcmp(name, "f_", 2) && std::string(name, 32).find("_i_") != std::string::npos) {
+            const bool title = !std::memcmp(name, "f_BOOT_i_0900.apt", 18);
+            if (game::titleScreen.exchange(title) != title)
+                LOGR("Press Start credit: %s (%.31s)", title ? "on" : "off", name);
+        }
+    }
     DisplayRow(archive, ctx.eax-big);
     ApplyTextScale(archive, ctx.eax - big);
     if (std::memcmp(archive + 24, "f_MAIN_i_0100.apt", 18)) return;

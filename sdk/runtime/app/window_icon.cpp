@@ -1,5 +1,4 @@
-// the windows' icon (title bar, taskbar, Alt+Tab): the game's own, the title image its xbe carries for the console's
-// dashboard ($$XTIMAGE, an XPR0 texture in DXT), so the windows have it however the game is started
+// Window and taskbar icons, with an Xbox title image fallback for builds without resources.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -241,6 +240,14 @@ void StampExecutable(const std::vector<uint8_t>& rgba, int w, int h) {
 }  // namespace
 
 void MakeWindowIcons(const std::vector<uint8_t>& xbe) {
+    // Prefer the port's embedded icon. Only legacy builds need the XBE fallback.
+    auto embedded = [](int width, int height) {
+        return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1),
+                                             IMAGE_ICON, width, height, LR_SHARED));
+    };
+    g_icon_big = embedded(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
+    g_icon_small = embedded(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+    if (g_icon_big && g_icon_small) return;
     int w = 0, h = 0;
     std::vector<uint8_t> rgba;
     if (!TitleImage(xbe, w, h, rgba) || w <= 0 || h <= 0) return;

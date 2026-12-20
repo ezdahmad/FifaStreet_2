@@ -50,7 +50,9 @@ foreach(font fonts.big widescrn.big)
 endforeach()
 
 # Remade performance overlay and Windows counters
-target_sources(FIFAStreet2 PRIVATE src/common/remade_osd.c)
+enable_language(RC)
+target_sources(FIFAStreet2 PRIVATE src/common/remade_osd.c resources/remade.rc)
+target_include_directories(FIFAStreet2 PRIVATE resources)
 target_link_libraries(FIFAStreet2 PRIVATE pdh user32 gdi32)
 
 # map of the code DLL: the crash log gives the module offset of a fault, the map names the guest function

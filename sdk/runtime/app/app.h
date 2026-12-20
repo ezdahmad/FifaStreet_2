@@ -80,7 +80,7 @@ struct GameFiles {
     std::vector<uint8_t> xbe;
 };
 bool FindGame(GameFiles& game);
-// the windows' icon, the game's own: made once from the xbe's title image (window_icon.cpp)
+// Embedded window icon with the Xbox title image as fallback.
 void MakeWindowIcons(const std::vector<uint8_t>& xbe);
 void* WindowIcon(bool little);  // an HICON
 std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
