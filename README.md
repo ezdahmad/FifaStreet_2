@@ -2,7 +2,7 @@
 
 **[Optional HD Texture Mod](#hd-texture-mod)** | **Built-in 4x text** | **Up to 120 FPS**
 
-**Every HD texture in the mod was remade from scratch.** The artwork was rebuilt to match the original game without upscaling the original textures.
+**Every HD texture in the mod was remade from scratch.** The same download includes both opening clips, upscaled to 1080p in 16:9.
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
@@ -16,7 +16,7 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 2. Put your **USA Xbox ISO** in the **assets** folder.
 3. Open **FIFAStreet2.exe** and press **Enter** or **A** when setup finishes.
 
-**Optional upgrade** - [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork. The combined ZIP is uploading and will add **two 1080p clips**, EA Sports BIG and the FIFA Street 2 intro.
+**Optional upgrade** - [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork. It also includes **two 1080p clips**, EA Sports BIG and the FIFA Street 2 intro.
 
 ![FIFA Street 2 Remade main menu](docs/main-menu.png)
 
@@ -34,13 +34,13 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 
 ## HD Texture Mod
 
-**[Download the optional HD Texture Mod](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.0.0/FifaStreet2-Remade-2.0.0-HD-Texture-Mod.zip)** (292 MB)
+**[Download the optional HD Texture Mod](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.0.0/FifaStreet2-Remade-2.0.0-HD-Texture-Mod.zip)** (645 MB, textures and both clips)
 
 1. Close the game. Extract the texture ZIP into the folder containing `FIFAStreet2.exe`.
-2. Open or create `mods/active.txt`. Add `HD Texture Mod` on its own line. Replace the old `HD UI Textures` entry if present.
+2. Open or create `mods/active.txt`. Add `HD Texture Mod` on its own line. Remove any old `HD UI Textures` and `HD Cinematics` lines. One entry enables everything.
 3. Start the game. To disable the mod later, put `#` before its name and restart.
 
-This download covers 2D artwork. The game ZIP already includes 4x text. Textures for 3D models are planned.
+Already installed the texture-only version? Extract the new ZIP over it and keep your existing `HD Texture Mod` entry. The game ZIP already includes 4x text. Textures for 3D models are planned.
 
 ## Display & Graphics
 
@@ -52,7 +52,7 @@ Choose **Apply & Save** with **A** or **Enter**. Confirm again within 15 seconds
 
 Each pack has its own folder in `mods`. List one folder name per line in `mods/active.txt`. If two packs replace the same file, the first entry wins. Check `logs/mod-conflicts.txt` for conflicts.
 
-**HD Cinematics** supports custom 1080p H.264 videos while the game handles audio and skipping. Supply your own videos separately. See the [cinematic guide](docs/Player-guide.md#hd-cinematics) for filenames, timing and setup.
+The **HD Texture Mod** includes both opening videos in 16:9. The game keeps its original audio and skip controls. See the [cinematic guide](docs/Player-guide.md#hd-cinematics) for filenames, timing and setup.
 
 ## How to update
 

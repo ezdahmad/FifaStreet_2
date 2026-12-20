@@ -29,13 +29,13 @@ Remade loads optional packs from the `mods` folder beside `FIFAStreet2.exe`. The
 
 | Pack | What it changes |
 | --- | --- |
-| **HD Texture Mod** | Menu backgrounds, button prompts, portraits, loading artwork and the in-match HUD |
-| **HD Cinematics** | Opening videos, with the original audio and skip controls |
+| **HD Texture Mod** | Menu backgrounds, button prompts, portraits, loading artwork, the in-match HUD and both 1080p opening videos |
+| **HD Cinematics** (legacy) | Separate video pack. Disable it when using the combined mod. |
 
 ### HD Texture Mod
 
 1. Close the game. Extract the **HD Texture Mod** ZIP into the folder containing `FIFAStreet2.exe`. Allow it to replace earlier files in `mods/HD Texture Mod/`.
-2. Open or create `mods/active.txt`. Replace the old `HD UI Textures` entry with `HD Texture Mod` or add the new name on its own line. Keep your other mods.
+2. Open or create `mods/active.txt`. Replace the old `HD UI Textures` entry with `HD Texture Mod` or add the new name on its own line. Remove any old `HD Cinematics` line. Keep other mods.
 3. Restart the game.
 
 ### Load order
@@ -44,7 +44,7 @@ If multiple packs replace the same file, **the first pack listed wins**. Check `
 
 To disable a pack, put `#` at the start of its line and restart. To test without any mods, set the environment variable `FS2_MODS=0` before launching.
 
-Keep the menu and HUD files together. If you are upgrading from the separate `HD Menu Textures 2x` and `HD HUD Textures 2x` packs, disable both old entries before enabling `HD Texture Mod`. The combined pack changes 2D artwork and leaves the player models unchanged.
+Keep the menu and HUD files together. If you are upgrading from the separate `HD Menu Textures 2x` and `HD HUD Textures 2x` packs, disable both old entries before enabling `HD Texture Mod`. The pack changes 2D artwork and opening videos. Player models are unchanged.
 
 Keep `resources/fonts/` beside the executable even when mods are disabled. It contains the built-in HUD fonts.
 
@@ -52,7 +52,7 @@ Keep `resources/fonts/` beside the executable even when mods are disabled. It co
 
 The game preloads the intro during the gap after EA BIG. Startup stays black until the first movie frame. To restore the original loading artwork, set `FS2_SHOW_LOADING=1` before launching.
 
-Place your own H.264 MP4 files in `mods/HD Cinematics/data/movies/`. You can replace either movie independently.
+Both upscaled 1080p clips are included in `mods/HD Texture Mod/data/movies/`. No second download or activation entry is needed. To use your own videos, replace either file using the specifications below.
 
 | Movie | MP4 filename | Frames at 30000/1001 fps |
 | --- | --- | ---: |
@@ -61,7 +61,7 @@ Place your own H.264 MP4 files in `mods/HD Cinematics/data/movies/`. You can rep
 
 Use 1920 x 1080 progressive video, square pixels, 8-bit 4:2:0, and a constant 30000/1001 fps. Match the original running time. The original VP6 controls sound and skipping, so the MP4 can be silent. Keep `LaunchVideo.dll` beside the game executable. The decoder uses Windows Media Foundation with a hardware path and a software fallback. If no replacement is active or decoding fails, the game can still display the original video.
 
-Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decoder and frame count. Supply replacement movies separately.
+Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decoder and frame count.
 
 ## Backups and troubleshooting
 
