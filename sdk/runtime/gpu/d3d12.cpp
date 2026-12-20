@@ -869,8 +869,11 @@ private:
     std::deque<Report> reports_;
     bool tearing_ = false;
     uint64_t presents_ = 0;
+    // Only the initial boot font can arm this. Never re-arm on a later load.
+    bool bootMasked_ = false;
+    std::chrono::steady_clock::time_point bootDeadline_{};
     uint64_t movieSeen_ = ~0ull;
-    kernel::MoviePath moviePath_;
+    kernel::MoviePath moviePath_, warmedMovie_;
     std::unique_ptr<MovieStream> movieStream_;
     ComPtr<ID3D12Resource> movieImage_;
     std::chrono::steady_clock::time_point movieTick_;
@@ -976,7 +979,8 @@ bool D3D12Backend::CreateDevice() {
     if (adapter) adapter->GetDesc1(&ad);
     app::video::vendor=ad.VendorId;
     // Warm the decoder during startup so the first logo frame is ready on time.
-    if (kernel::startupMovie) movieStream_ = std::make_unique<MovieStream>(*kernel::startupMovie);
+    warmedMovie_ = kernel::startupMovie ? kernel::startupMovie : kernel::introMovie;
+    if (warmedMovie_) movieStream_ = std::make_unique<MovieStream>(*warmedMovie_);
     LOGR("D3D12 adapter: %ls", adapter ? ad.Description : L"default");
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -2033,6 +2037,12 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const 
     FillTextureView(tx, d, stages.sv[stage]);
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
     if (ext_) ext_->Sampled(d, nullptr, tx.flags, info);
+    if (tx.startupFont && stage == 0 && presents_ <= 2 && bootDeadline_ == std::chrono::steady_clock::time_point{} &&
+        !std::getenv("FS2_SHOW_LOADING")) {
+        bootMasked_ = true;
+        bootDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+        LOGR("Boot: hiding initial loading artwork");
+    }
     return tx.startupFont && startupAtlas_ ? startupAtlas_.Get() : tx.res.Get();
 }
 
@@ -2051,11 +2061,17 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
     TextureDesc d;
     if (!s.textures[size_t(stage)] || !Describe(s.textures[size_t(stage)], d)) return nullptr;
     if (d.format == 0x24 && d.width == 640 && d.height == 480) {
+        // Both VP6 and MP4 playback draw the native video texture first.
+        if (bootMasked_) {
+            bootMasked_ = false;
+            LOGR("Boot: first movie draw at present %llu", (unsigned long long)presents_);
+        }
         auto request = kernel::movieRequest.load();
         if (request && request != moviePath_) {
             if (movieImage_) CurrentFrame().garbage.push_back(std::move(movieImage_));
-            if (moviePath_ || !movieStream_ || !kernel::startupMovie || *request != *kernel::startupMovie)
+            if (!movieStream_ || !warmedMovie_ || *request != *warmedMovie_)
                 movieStream_ = std::make_unique<MovieStream>(*request);
+            warmedMovie_.reset();
             moviePath_ = std::move(request);
             moviePlaying_ = false;
             movieFrame_ = -1;
@@ -3310,14 +3326,23 @@ void D3D12Backend::UploadGammaRamp() {
 
 bool D3D12Backend::BlitMovie(const float* uv) {
     // Interpolation may present twice between guest movie draws.
-    if (!moviePath_) {
-        if (presents_ > 1200) movieStream_.reset();
+    if (warmedMovie_) {
+        if (presents_ > 1200) {
+            movieStream_.reset();
+            warmedMovie_.reset();
+        }
         return false;
     }
     if (presents_ - movieSeen_ > 2 || kernel::movieRequest.load() != moviePath_) {
         LOGR("Movie mod: released after frame %d, %d uploads", movieFrame_, movieUploads_);
         if (movieImage_) CurrentFrame().garbage.push_back(std::move(movieImage_));
         movieStream_.reset();
+        // Reuse the gap between clips to fill the four-frame queue before
+        // VP6 starts the intro clock. Keep only one decoder alive at a time.
+        if (presents_ < 1200 && kernel::introMovie && kernel::startupMovie && *moviePath_ == *kernel::startupMovie) {
+            warmedMovie_ = kernel::introMovie;
+            movieStream_ = std::make_unique<MovieStream>(*warmedMovie_);
+        }
         return false;
     }
     auto now = std::chrono::steady_clock::now();
@@ -3332,6 +3357,8 @@ bool D3D12Backend::BlitMovie(const float* uv) {
         MovieStream::Frame frame{-1, {}};
         bool live = movieStream_->take(index, frame);
         if (frame.index >= 0) {
+            if (frame.index != movieFrame_ + 1)
+                LOGR("Movie mod: skipped frames %d to %d at %.3f s", movieFrame_ + 1, frame.index - 1, movieTime_);
             auto tex = CreatePixelTexture(frame.pixels, 1920 * 4, 1920, 1080);
             if (movieImage_) CurrentFrame().garbage.push_back(std::move(movieImage_));
             movieImage_ = std::move(tex);
@@ -3387,7 +3414,13 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
     cl_->ClearRenderTargetView(rh, black, 0, nullptr);
     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
     bound_rt_ = bound_ds_ = nullptr;
-    if (t) BlitFrame(*t);
+    // Keep presenting the black clear through the alternating boot buffers.
+    // Leave host UI, window visibility, game rendering and movie timing alone.
+    if (bootMasked_ && (presents_ >= 90 || std::chrono::steady_clock::now() >= bootDeadline_)) {
+        bootMasked_ = false;
+        LOGR("Boot: no movie draw, restoring game picture");
+    }
+    if (t && !bootMasked_) BlitFrame(*t);
     RenderUi();
     Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
 }

@@ -1,4 +1,4 @@
-FIFA Street 2 Remade 1.7.0 by Mark Ezdahmad
+FIFA Street 2 Remade 2.0.0 by Mark Ezdahmad
 Windows x64 | Standalone
 
 1. Extract the whole ZIP to a new writable folder with at least 1 GB free.
@@ -20,3 +20,8 @@ Keep LaunchVideo.dll beside the EXE and see README.md for timing and activation.
 
 See LICENSE and licenses/ for third-party notices.
 https://github.com/ezdahmad/FifaStreet_2
+
+Updating from an earlier version
+Close the game and keep the old folder as a backup. Extract to a new folder.
+Copy assets, hdd, SaveBackups, mods and settings.toml if present. Keep the new
+program files and let the game rebuild on launch. See README.md for details.

@@ -266,6 +266,7 @@ void MountMods(const std::vector<std::string>& dirs) {
             LOGR("mods: warning, %s.viv and %s.bh have different providers", stem, stem);
     }
     startupMovie = FindMovie("eabign.mp4");
+    introMovie = FindMovie("intron.mp4");
 }
 
 bool CreateSymbolicLink(const std::string& link, const std::string& target) {

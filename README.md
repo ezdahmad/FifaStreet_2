@@ -2,9 +2,11 @@
 
 **By [Mark Ezdahmad](https://github.com/ezdahmad)** | Windows 10/11 x64
 
-I built Remade to keep the original fonts sharp at 4K and make matches feel smooth at 120 FPS. The standalone edition builds the game code on your PC from your own Xbox copy.
+FIFA Street 2 Remade is a fork and continuation of [FIFA Street 2 PC](https://github.com/otavix010/fifa-street-2-pc) by [otavix010](https://github.com/otavix010). Thank you, otavix010, for bringing the game to PC and sharing the work that made Remade possible.
 
-[Download the latest release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [Mods](#mods) | [Build from source](REMADE.md)
+Remade keeps the original fonts sharp at 4K and supports smoother motion at 120 FPS. The standalone edition builds the game code on your PC from your own Xbox copy.
+
+[Download the latest release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [Update](#how-to-update) | [Mods](#mods) | [Roadmap](#roadmap) | [Build from source](REMADE.md)
 
 ![Main menu with Exit to Desktop selected](docs/main-menu.png)
 
@@ -27,6 +29,12 @@ I built Remade to keep the original fonts sharp at 4K and make matches feel smoo
 3. Run **FIFAStreet2.exe**. Press **Enter** or **A** when ready.
 
 The first launch builds the game locally. Keep **compiler.zip** and **compiler.sha256** in the folder for automatic repairs.
+
+## How to update
+
+1. Close the game and keep your old folder as a backup. Extract the latest Windows ZIP into a new folder.
+2. Copy `assets`, `hdd` (saves), `SaveBackups`, `mods` and `settings.toml` from the old folder if present. If you use the optional startup font, copy only `resources/fonts/startup.bgra` from the old resources.
+3. Run the new `FIFAStreet2.exe` and let it rebuild. Keep the new executable, libraries and compiler files together. Check your saves before removing the backup.
 
 ## Display & Graphics
 
@@ -77,6 +85,8 @@ Keep `resources/fonts/` beside the executable even when mods are disabled. It co
 
 ### HD Cinematics
 
+The game preloads the intro during the gap after EA BIG. Startup stays black until the first movie frame. To restore the original loading artwork, set `FS2_SHOW_LOADING=1` before launching.
+
 Place your own H.264 MP4 files in `mods/HD Cinematics/data/movies/`. You can replace either movie independently.
 
 | Movie | MP4 filename | Frames at 30000/1001 fps |
@@ -95,6 +105,13 @@ Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decod
 - **logs/fifast2.log** records frame timing and warns when physical memory runs low.
 - **CrashDumps** contains local reports and dumps. Review them before sharing.
 - Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler.zip** and **compiler.sha256** in the game folder for offline repairs.
+
+## Roadmap
+
+- **Next up** - Finish testing and package the optional remade UI textures and 16:9 cinematic clips. The texture work covers menu backgrounds, controller prompts, loading artwork and the HUD. The clips cover the EA Sports BIG logo and the intro before Press Start.
+- **Later** - Remake the textures used on 3D models, keeping the original game's visual style.
+
+The 2.0.0 download includes the mod loader and video player. The optional packs are separate.
 
 ## License
 
