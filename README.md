@@ -16,7 +16,7 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 2. Put your **USA Xbox ISO** in the **assets** folder.
 3. Open **FIFAStreet2.exe** and press **Enter** or **A** when setup finishes.
 
-**Optional upgrade** - [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork.
+**Optional upgrade** - [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork. The combined ZIP is uploading and will add **two 1080p clips**, EA Sports BIG and the FIFA Street 2 intro.
 
 ![FIFA Street 2 Remade main menu](docs/main-menu.png)
 
