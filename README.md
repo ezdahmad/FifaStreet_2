@@ -1,20 +1,20 @@
 # FIFA Street 2 Remade
 
-**By [Mark Ezdahmad](https://github.com/ezdahmad)** · Windows 10/11 x64
+**By [Mark Ezdahmad](https://github.com/ezdahmad)** | Windows 10/11 x64
 
 I built Remade to keep the original fonts sharp at 4K and make matches feel smooth at 120 FPS. The standalone edition builds the game code on your PC from your own Xbox copy.
 
-[Download the latest release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) · [Build from source](REMADE.md)
+[Download the latest release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [Mods](#mods) | [Build from source](REMADE.md)
 
 ![Main menu with Exit to Desktop selected](docs/main-menu.png)
 
-*4× text and Exit to Desktop are built in. HD textures are optional.*
+*4x text and Exit to Desktop are built in. HD textures are optional.*
 
 ## What changed
 
 | Feature | Remade |
 | --- | --- |
-| Text | 4× menus, overlays and HUD fonts |
+| Text | 4x menus, overlays and HUD fonts |
 | Motion | V7 interpolation reduces shadow flicker and keeps the player circle clear |
 | Memory | 128 MiB of guest memory with a 96 MiB game heap |
 | Saves | Automatic backups of the last five changed save sets |
@@ -30,13 +30,13 @@ The first launch builds the game locally. Keep **compiler.zip** and **compiler.s
 
 ## Display & Graphics
 
-Open **Options → Options → Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Select **Apply & Save** with **A** or **Enter** to preview your changes. Press the same button again within 15 seconds to save. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
+Open **Options** > **Options** > **Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Select **Apply & Save** with **A** or **Enter** to preview your changes. Press the same button again within 15 seconds to save. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
 
 - Choose windowed, borderless or fullscreen and a resolution supported by your monitor. Borderless keeps the desktop mode.
 - Switch between 60 and 120 FPS with frame interpolation. VRR overrides VSync and needs adaptive sync enabled on your display.
 - Adjust render scale and anisotropic filtering. On compatible hardware, try DLSS, FSR or XeSS. Upscaler quality controls render scale when enabled. FSR also has a sharpness setting.
 
-## Defaults
+### Default frame rate
 
 The Windows release targets 120 FPS by default. The game runs at 60 FPS and renders one extra frame between each pair. The default **settings.toml** values are shown below.
 
@@ -45,27 +45,50 @@ fps_cap = 60
 frame_interpolation = true
 ~~~
 
-Keep **resources** beside the EXE. You can remove **HD Text 4x** from **mods/active.txt**. If you use the optional HD texture packs, list them in this order.
+## Mods
+
+Remade loads optional packs from the `mods` folder beside `FIFAStreet2.exe`. The Windows release includes the mod loader and built-in 4x text. Install the packs separately.
+
+| Pack | What it changes |
+| --- | --- |
+| **HD UI Textures** | Menu backgrounds, button prompts, portraits, loading artwork and the in-match HUD |
+| **HD Cinematics** | Opening videos, with the original audio and skip controls |
+
+### Install and enable packs
+
+1. Close the game. Create a `mods` folder beside `FIFAStreet2.exe` if needed.
+2. Extract each pack into its own folder. Check that `data` is directly inside the pack folder, for example `mods/HD UI Textures/data/`.
+3. Open or create `mods/active.txt`. Add one folder name per line, keeping any other packs you use. With both packs installed, the file can look like this.
 
 ~~~text
-HD HUD Textures 2x
-HD Menu Textures 2x
+HD Cinematics
+HD UI Textures
 ~~~
 
-## Cinematic mods
+Start the game. If multiple packs replace the same file, **the first pack listed wins**. Check `logs/mod-conflicts.txt` for conflicts.
 
-Place your own H.264 MP4s under `mods/HD Cinematics/data/movies/` and add `HD Cinematics` on its own line in `mods/active.txt`. Restart the game. The first active folder providing a given movie wins. Remove the line to disable the pack.
+To disable a pack, put `#` at the start of its line and restart. To test without any mods, set the environment variable `FS2_MODS=0` before launching.
+
+### HD UI Textures
+
+Keep the menu and HUD files together. If you are upgrading from the separate `HD Menu Textures 2x` and `HD HUD Textures 2x` packs, disable both old entries before enabling `HD UI Textures`. The combined pack changes 2D artwork and leaves the player models unchanged.
+
+Keep `resources/fonts/` beside the executable even when mods are disabled. It contains the built-in HUD fonts. The game also uses `startup.bgra` there if you have the optional high-resolution startup font.
+
+### HD Cinematics
+
+Place your own H.264 MP4 files in `mods/HD Cinematics/data/movies/`. You can replace either movie independently.
 
 | Movie | MP4 filename | Frames at 30000/1001 fps |
 | --- | --- | ---: |
 | EA Sports BIG (English) | `eabign.mp4` | 157 |
 | Intro before Press Start | `intron.mp4` | 1800 |
 
-Use 1920�1080 progressive video, square pixels, 8-bit 4:2:0, and a constant 30000/1001 fps. Match the original running time. The original VP6 controls sound and skipping, so the MP4 can be silent. Keep `LaunchVideo.dll` beside the game executable. The decoder uses Windows Media Foundation with a hardware path and a software fallback. If no replacement is active or decoding fails, the game can still display the original video.
+Use 1920 x 1080 progressive video, square pixels, 8-bit 4:2:0, and a constant 30000/1001 fps. Match the original running time. The original VP6 controls sound and skipping, so the MP4 can be silent. Keep `LaunchVideo.dll` beside the game executable. The decoder uses Windows Media Foundation with a hardware path and a software fallback. If no replacement is active or decoding fails, the game can still display the original video.
 
 Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decoder and frame count. The release includes playback support. Supply movie files separately.
 
-## Backups and troubleshooting (1.3)
+## Backups and troubleshooting
 
 - **SaveBackups/hdd** keeps up to five snapshots. The game checks for changed saves at startup and on a clean exit. Failed writes skip the exit backup. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot's **E** folder into **hdd**.
 - **logs/mod-conflicts.txt** shows which mod wins for each shared file. It also checks combined button archives against the active source packs recorded in **prompts.json**. Rebuild the combined pack if its source changed.
