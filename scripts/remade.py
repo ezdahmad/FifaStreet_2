@@ -25,7 +25,7 @@ def package_textures(hd_mods, output):
     """Leave existing mod lists untouched when players extract this ZIP."""
     pack = 'HD Texture Mod'
     output.mkdir(parents=True, exist_ok=True)
-    path = output / NAME.replace('-win64', '-HD-Texture-Mod')
+    path = output / 'FifaStreet2-Remade-2.1.0-HD-Texture-Mod.zip'
     files = {f'mods/{pack}/data/{item}': pack_data(hd_mods, pack) / item for item in HD_PACKS[pack]}
     for item in HD_PACKS['HD Cinematics']:
         source = pack_data(hd_mods, pack) / item
@@ -39,7 +39,7 @@ def package_textures(hd_mods, output):
         for name, source in files.items():
             archive.write(source, name, compress_type=zipfile.ZIP_STORED if name.endswith(".mp4") else zipfile.ZIP_DEFLATED)
         archive.writestr('INSTALL-HD-Texture-Mod.txt',
-                         'HD Texture Mod for FIFA Street 2 Remade\n'
+                         'HD Texture Mod 2.1.0 for FIFA Street 2 Remade\n'
                          'Includes HD textures and both 1080p videos (EA Sports BIG and the game intro).\n\n'
                          '1. Close the game. Extract the ZIP into the folder containing FIFAStreet2.exe.\n'
                          '2. Open or create mods/active.txt. Replace the old HD UI Textures entry or add this line once\n\n'
