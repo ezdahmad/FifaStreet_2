@@ -1,0 +1,73 @@
+# Player guide
+
+## Display & Graphics
+
+Fresh installs use borderless mode at your desktop resolution and 100% render scale. Width and height of zero select the desktop automatically.
+
+Open **Options** > **Options** > **Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Select **Apply & Save** with **A** or **Enter** to preview your changes. Press the same button again within 15 seconds to save. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
+
+- Choose windowed, borderless or fullscreen and a resolution supported by your monitor. Borderless keeps the desktop mode.
+- Switch between 60 and 120 FPS with frame interpolation. VRR overrides VSync and needs adaptive sync enabled on your display.
+- Adjust render scale and anisotropic filtering. On compatible hardware, try DLSS, FSR or XeSS. Upscaler quality controls render scale when enabled. FSR also has a sharpness setting.
+
+### Default frame rate
+
+The Windows release targets 120 FPS by default. The game runs at 60 FPS and renders one extra frame between each pair. The default **settings.toml** values are shown below.
+
+~~~toml
+display_mode = "borderless"
+width = 0
+height = 0
+render_percent = 100
+fps_cap = 60
+frame_interpolation = true
+~~~
+
+## Mods
+
+Remade loads optional packs from the `mods` folder beside `FIFAStreet2.exe`. The game ZIP includes 4x text. Texture and video replacements are optional.
+
+| Pack | What it changes |
+| --- | --- |
+| **HD Texture Mod** | Menu backgrounds, button prompts, portraits, loading artwork and the in-match HUD |
+| **HD Cinematics** | Opening videos, with the original audio and skip controls |
+
+### HD Texture Mod
+
+1. Close the game. Extract the **HD Texture Mod** ZIP into the folder containing `FIFAStreet2.exe`. Allow it to replace earlier files in `mods/HD Texture Mod/`.
+2. Open or create `mods/active.txt`. Replace the old `HD UI Textures` entry with `HD Texture Mod` or add the new name on its own line. Keep your other mods.
+3. Restart the game.
+
+### Load order
+
+If multiple packs replace the same file, **the first pack listed wins**. Check `logs/mod-conflicts.txt` for conflicts.
+
+To disable a pack, put `#` at the start of its line and restart. To test without any mods, set the environment variable `FS2_MODS=0` before launching.
+
+Keep the menu and HUD files together. If you are upgrading from the separate `HD Menu Textures 2x` and `HD HUD Textures 2x` packs, disable both old entries before enabling `HD Texture Mod`. The combined pack changes 2D artwork and leaves the player models unchanged.
+
+Keep `resources/fonts/` beside the executable even when mods are disabled. It contains the built-in HUD fonts.
+
+### HD Cinematics
+
+The game preloads the intro during the gap after EA BIG. Startup stays black until the first movie frame. To restore the original loading artwork, set `FS2_SHOW_LOADING=1` before launching.
+
+Place your own H.264 MP4 files in `mods/HD Cinematics/data/movies/`. You can replace either movie independently.
+
+| Movie | MP4 filename | Frames at 30000/1001 fps |
+| --- | --- | ---: |
+| EA Sports BIG (English) | `eabign.mp4` | 157 |
+| Intro before Press Start | `intron.mp4` | 1800 |
+
+Use 1920 x 1080 progressive video, square pixels, 8-bit 4:2:0, and a constant 30000/1001 fps. Match the original running time. The original VP6 controls sound and skipping, so the MP4 can be silent. Keep `LaunchVideo.dll` beside the game executable. The decoder uses Windows Media Foundation with a hardware path and a software fallback. If no replacement is active or decoding fails, the game can still display the original video.
+
+Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decoder and frame count. Supply replacement movies separately.
+
+## Backups and troubleshooting
+
+- **SaveBackups/hdd** keeps up to five snapshots. The game checks for changed saves at startup and on a clean exit. Failed writes skip the exit backup. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot's **E** folder into **hdd**.
+- **logs/mod-conflicts.txt** shows which mod wins for each shared file. It also checks combined button archives against the active source packs recorded in **prompts.json**. Rebuild the combined pack if its source changed.
+- **logs/fifast2.log** records frame timing and warns when physical memory runs low.
+- **CrashDumps** contains local reports and dumps. Review them before sharing.
+- Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler.zip** and **compiler.sha256** in the game folder for offline repairs.
+
