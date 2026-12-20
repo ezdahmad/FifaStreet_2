@@ -1,5 +1,11 @@
 # Player guide
 
+## Easy Setup
+
+The standalone game remembers the ISO location in `settings.toml`. If you move the ISO, select it again at launch. If you use extracted files, put `default.xbe` and the `data` folder in `assets`.
+
+The Windows ZIP includes a RecompLauncher manifest. When launched through RecompLauncher, setup uses the selected ISO and stores settings, saves, logs and the build cache in the launcher data folder. Standalone saves remain in the game folder. To migrate, close the game and back up both folders before copying your `hdd` folder.
+
 ## Display & Graphics
 
 Fresh installs use borderless mode at your desktop resolution and 100% render scale. Width and height of zero select the desktop automatically.

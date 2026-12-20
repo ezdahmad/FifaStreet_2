@@ -2,7 +2,7 @@
 
 **[Optional HD Texture Mod](#hd-texture-mod)** | **Built-in 4x text** | **Up to 120 FPS**
 
-**Every HD texture in the mod was remade from scratch.** The same download includes both opening clips, upscaled to 1080p in 16:9.
+**Every HD texture in the mod was remade from scratch.** The optional mod also includes two remastered 1080p opening clips in 16:9.
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
@@ -13,8 +13,9 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 ## Play
 
 1. Extract the [Windows game ZIP](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.0.0/FifaStreet2-Remade-2.0.0-win64.zip).
-2. Put your **USA Xbox ISO** in the **assets** folder.
-3. Open **FIFAStreet2.exe** and press **Enter** or **A** when setup finishes.
+2. Open **FIFAStreet2.exe** and select your **FIFA Street 2 USA Xbox ISO**.
+
+Easy Setup remembers your ISO and starts the game automatically after the first build. Keep the ISO in place. If you already have it in `assets`, the game finds it automatically.
 
 **Optional upgrade** - [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork. It also includes **two 1080p clips**, EA Sports BIG and the FIFA Street 2 intro.
 
@@ -55,6 +56,8 @@ Each pack has its own folder in `mods`. List one folder name per line in `mods/a
 The **HD Texture Mod** includes both opening videos in 16:9. The game keeps its original audio and skip controls. See the [cinematic guide](docs/Player-guide.md#hd-cinematics) for filenames, timing and setup.
 
 ## How to update
+
+**Already on 2.0.0?** Download the Windows ZIP again for Easy Setup. The version number stayed the same.
 
 Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, **SaveBackups**, **settings.toml**, **mods** and **assets** from your old folder if present. Open **FIFAStreet2.exe** and check your saves before removing the backup.
 

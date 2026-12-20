@@ -23,7 +23,7 @@ namespace {
 
 const char* kModes[] = {"fullscreen", "borderless", "windowed"};
 
-std::filesystem::path File() { return ExeDir() / kGame.settings; }
+std::filesystem::path File() { return DataDir() / kGame.settings; }
 
 }  // namespace
 
@@ -122,16 +122,15 @@ void Save() {
     f << Table() << "\n";
 }
 
-// Update only graphics keys. Keep custom controls, mods and unrecognized keys.
-bool SaveVideo() {
+// Update only the requested keys, preserving controls, mods and unknown keys.
+static bool SaveKeys(std::initializer_list<const char*> keys) {
     auto path = File(), tmp = path;
     tmp += L".video.tmp";
     try {
         toml::table t;
         if (std::filesystem::exists(path)) t = toml::parse_file(path.string());
         auto values = Table();
-        for (auto key : {"display_mode","width","height","render_percent","fps_cap","vsync","vrr",
-                         "anisotropic_filtering","frame_interpolation","upscaler","upscaler_mode","upscaler_sharpness"})
+        for (auto key : keys)
             t.insert_or_assign(key, *values.get(key));
         std::ofstream f(tmp,std::ios::trunc);
         f << t << "\n";
@@ -139,8 +138,15 @@ bool SaveVideo() {
         if (f && MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
     } catch (...) {}
     DeleteFileW(tmp.c_str());
-    LOGR("Display: could not save settings");
+    LOGR("Could not save settings");
     return false;
+}
+
+bool SaveGamePath() { return SaveKeys({"game_path"}); }
+
+bool SaveVideo() {
+    return SaveKeys({"display_mode","width","height","render_percent","fps_cap","vsync","vrr",
+                     "anisotropic_filtering","frame_interpolation","upscaler","upscaler_mode","upscaler_sharpness"});
 }
 
 void LogSettings() {

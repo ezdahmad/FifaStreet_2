@@ -1,14 +1,58 @@
 """Create an offline Windows release from a clean runtime staging directory."""
 from pathlib import Path
 import hashlib
-import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = 'FifaStreet2-Remade-2.0.0-win64.zip'
 
 
-def package(stage, output):
+HD_PACKS = {
+    'HD Cinematics': ('movies/eabign.mp4', 'movies/intron.mp4'),
+    'HD Texture Mod': ('loadart.big', 'aptanims/fe.bh', 'aptanims/fe.viv', 'aptanims/feart.big',
+                       'aptanims/ig.bh', 'aptanims/ig.viv', 'hud/feman.big', 'hud/ingame.big'),
+}
+
+
+def pack_data(root, pack):
+    # Older working folders used the UI-only name.
+    if pack == 'HD Texture Mod' and not (root / pack).exists():
+        pack = 'HD UI Textures'
+    return root / pack / 'data'
+
+
+def package_textures(hd_mods, output):
+    """Leave existing mod lists untouched when players extract this ZIP."""
+    pack = 'HD Texture Mod'
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / NAME.replace('-win64', '-HD-Texture-Mod')
+    files = {f'mods/{pack}/data/{item}': pack_data(hd_mods, pack) / item for item in HD_PACKS[pack]}
+    for item in HD_PACKS['HD Cinematics']:
+        source = pack_data(hd_mods, pack) / item
+        if not source.is_file():
+            source = pack_data(hd_mods, 'HD Cinematics') / item
+        files[f'mods/{pack}/data/{item}'] = source
+    for source in files.values():
+        if not source.is_file() or not source.stat().st_size:
+            raise FileNotFoundError(source)
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for name, source in files.items():
+            archive.write(source, name, compress_type=zipfile.ZIP_STORED if name.endswith(".mp4") else zipfile.ZIP_DEFLATED)
+        archive.writestr('INSTALL-HD-Texture-Mod.txt',
+                         'HD Texture Mod for FIFA Street 2 Remade\n'
+                         'Includes HD textures and both 1080p videos (EA Sports BIG and the game intro).\n\n'
+                         '1. Close the game. Extract the ZIP into the folder containing FIFAStreet2.exe.\n'
+                         '2. Open or create mods/active.txt. Replace the old HD UI Textures entry or add this line once\n\n'
+                         'HD Texture Mod\n\n'
+                         '3. Remove any old HD Cinematics entry to avoid duplicate videos. Start the game.\n')
+    with zipfile.ZipFile(path) as archive:
+        if archive.testzip() is not None or len(archive.namelist()) != len(files) + 1:
+            raise ValueError('Texture ZIP verification failed')
+    with path.open('rb') as f:
+        print(path, hashlib.file_digest(f, 'sha256').hexdigest())
+
+
+def package(stage, output, hd_mods=None):
     files = {}
 
     def include(name, source):
@@ -26,10 +70,12 @@ def package(stage, output):
         for p in (stage / 'compiler').glob(pattern.removeprefix('compiler/')):
             if p.is_file():
                 include(p.relative_to(stage).as_posix(), p)
-    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/main-menu.png', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
+    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/main-menu.png', 'docs/Player-guide.md', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
         include(name, ROOT / name)
-    for name in ('resources/fonts/fonts.big', 'resources/fonts/widescrn.big'):
+    for name in ('resources/fonts/fonts.big', 'resources/fonts/widescrn.big', 'resources/fonts/startup.bgra'):
         include(name, ROOT / name)
+    if files['resources/fonts/startup.bgra'].stat().st_size != 2048 * 824 * 4:
+        raise ValueError('Invalid startup font dimensions')
     include('INSTALL.txt', ROOT / 'scripts/release/INSTALL.txt')
     licenses = stage / 'licenses'
     for name in ('NVIDIA-DLSS.txt', 'AMD-FidelityFX.md', 'Intel-XeSS.txt', 'XboxXBERecomp.txt',
@@ -57,19 +103,28 @@ def package(stage, output):
     include('compiler.sha256', digest)
     include('compiler.zip', tools)
     path = output / NAME
+    include('recomplauncher.json', ROOT / 'recomplauncher.json')
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, src in sorted(files.items()):
             if name.lower().endswith(('.iso', '.xbe', 'fifastreet2.dll', '.raw', '.obj')):
                 raise ValueError(name)
             archive.write(src, name, compress_type=zipfile.ZIP_STORED if name == "compiler.zip" else zipfile.ZIP_DEFLATED)
-        archive.writestr('settings.toml', 'fps_cap = 60\nframe_interpolation = true\n')
-        archive.writestr('assets/README.txt', 'Place your own USA Xbox disc image (.iso) here, or default.xbe with its data folder.\n')
+        archive.writestr('settings.toml', 'display_mode = "borderless"\nwidth = 0\nheight = 0\n'
+                         'render_percent = 100\nfps_cap = 60\nframe_interpolation = true\n')
+        archive.writestr('assets/README.txt', 'Select your USA Xbox ISO on launch or place it here. Extracted copies need default.xbe and the data folder.\n')
     with zipfile.ZipFile(path) as archive:
         if archive.testzip() is not None or len(archive.namelist()) != len(files) + 2:
             raise ValueError('ZIP verification failed')
     with path.open('rb') as f:
         print(path, hashlib.file_digest(f, 'sha256').hexdigest())
+    if hd_mods is not None:
+        package_textures(hd_mods, output)
 
 
 if __name__ == '__main__':
-    package(Path(sys.argv[1]).resolve(), ROOT / 'build')
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('stage', type=Path)
+    parser.add_argument('--hd-mods', type=Path, help='Also create the separate texture and video ZIP from this mods folder')
+    args = parser.parse_args()
+    package(args.stage.resolve(), ROOT / 'build', args.hd_mods)

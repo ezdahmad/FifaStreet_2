@@ -1,0 +1,23 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "ezdahmad/FifaStreet_2",
+  "inputs": [{
+    "id": "game",
+    "label": "FIFA Street 2 (USA) original Xbox ISO",
+    "help": "Select your own USA Xbox disc image and keep it in place after setup.",
+    "formats": [{"type": "file", "extensions": ["iso"]}],
+    "check": {"xdvdfs": "default.xbe"}
+  }],
+  "prepare": {
+    "program": ["FIFAStreet2.exe"],
+    "args": ["--prepare", "--game", "{input:game}"],
+    "done": ["{data}/cache/FIFAStreet2.dll", "{data}/cache/FIFAStreet2.build-id"],
+    "label": "Building FIFA Street 2 Remade"
+  },
+  "start": {
+    "program": ["FIFAStreet2.exe"],
+    "args": ["--game", "{input:game}"]
+  },
+  "saves": ["{data}/hdd/E", "{data}/settings.toml"]
+}

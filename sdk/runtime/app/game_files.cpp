@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <commdlg.h>
 
 #include <algorithm>
 #include <cstring>
@@ -123,7 +124,23 @@ std::string Sha1(const std::vector<uint8_t>& data) {
     return hex;
 }
 
-bool FindGame(GameFiles& game) {
+bool FindGame(GameFiles& game, const fs::path& selected) {
+    if (!selected.empty()) {
+        // The launcher must validate exactly the selected disc, even with another copy in assets.
+        auto disc = std::make_unique<kernel::Disc>();
+        std::string error;
+        std::vector<uint8_t> xbe;
+        if (!disc->Open(selected, error) || !disc->Load(IMAGE_XBE, xbe) || Sha1(xbe) != kImageSha1)
+            return false;
+        game = {ExeDir() / "assets", std::move(xbe)};
+        kernel::MountDisc(std::move(disc));
+        return true;
+    }
+    if (!Get().game_path.empty()) {
+        auto saved = fs::u8path(Get().game_path);
+        std::error_code error;
+        if (fs::is_regular_file(saved, error) && FindGame(game, saved)) return true;
+    }
     fs::path assets = FindAssets();
     std::vector<fs::path> isos;
     std::error_code ec;
@@ -187,9 +204,28 @@ bool FindGame(GameFiles& game) {
 
     if (other_name.empty()) {
         LOGR("game: no copy found (assets %s, %zu disc images)", assets.string().c_str(), isos.size());
-        std::wstring text = kGame.missing;
-        if (!why.empty()) text += L"\n\n" + why;
-        MessageBoxW(nullptr, text.c_str(), kGame.short_title, MB_ICONERROR);
+        if (!why.empty()) LOGR("Disc: %ls", why.c_str());
+        std::vector<wchar_t> filename(32768);
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.lpstrTitle = L"Choose your FIFA Street 2 USA Xbox ISO";
+        dialog.lpstrFilter = L"Xbox disc image (*.iso)\0*.iso\0";
+        dialog.lpstrFile = filename.data();
+        dialog.nMaxFile = DWORD(filename.size());
+        dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        while (GetOpenFileNameW(&dialog)) {
+            fs::path choice(filename.data());
+            if (FindGame(game, choice)) {
+                Get().game_path = reinterpret_cast<const char*>(choice.u8string().c_str());
+                if (!SaveGamePath())
+                    MessageBoxW(nullptr, L"Could not save the ISO location. You may need to select it again.",
+                                kGame.short_title, MB_ICONWARNING);
+                return true;
+            }
+            MessageBoxW(nullptr, L"Choose a valid USA Xbox ISO of FIFA Street 2.", kGame.short_title, MB_ICONWARNING);
+            filename.front() = 0;
+        }
+        if (CommDlgExtendedError()) MessageBoxW(nullptr, kGame.missing, kGame.short_title, MB_ICONERROR);
         return false;
     }
     // another game altogether (a player of FIFA Street 2 picked the first FIFA Street's disc, the launcher's report 39,

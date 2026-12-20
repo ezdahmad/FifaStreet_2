@@ -221,7 +221,7 @@ void Shutdown(int code) {
     if (!code && !g_relaunching && BeginExitSnapshot()) {
         try {
             auto hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : std::wstring(L"hdd");
-            maintenance::Snapshot(app::ExeDir() / hdd, app::ExeDir() / "SaveBackups" / hdd);
+            maintenance::Snapshot(app::DataDir() / hdd, app::DataDir() / "SaveBackups" / hdd);
             LOGR("saves: clean exit backup check complete");
         } catch (...) { LOGE("saves: exit backup failed, previous snapshots retained"); }
     }

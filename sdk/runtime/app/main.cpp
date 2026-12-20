@@ -10,6 +10,7 @@
 #include <fstream>
 #include <windows.h>
 #include <dbghelp.h>
+#include <shellapi.h>
 #include <timeapi.h>
 
 #include <algorithm>
@@ -56,7 +57,7 @@ void LogCodeAddress(const char* what, const void* a) {
 
 // crash dump in CrashDumps beside the exe
 LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
-    auto dir = ExeDir() / "CrashDumps";
+    auto dir = DataDir() / "CrashDumps";
     CreateDirectoryW(dir.c_str(), nullptr);
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -392,20 +393,56 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     std::signal(SIGABRT, [](int) { app::WriteCrashDump(nullptr); });
     timeBeginPeriod(1);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    bool prepareOnly = false, explicitGame = false;
+    std::filesystem::path selected;
+    int argc = 0;
+    auto args = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!args) return 1;
+    for (int i = 1; i < argc; ++i) {
+        if (!std::wcscmp(args[i], L"--prepare")) prepareOnly = true;
+        else if (!std::wcscmp(args[i], L"--game")) {
+            explicitGame = true;
+            selected = ++i < argc ? args[i] : L"";
+        }
+    }
+    LocalFree(args);
+    if ((prepareOnly || explicitGame) && selected.empty()) {
+        std::puts("wrong-input game Choose your USA Xbox ISO.");
+        return 2;
+    }
+    if (auto data = _wgetenv(L"RECOMPLAUNCHER_DATA"); data && *data) {
+        app::launcherData = data;
+        if (!app::launcherData.is_absolute()) return 1;
+        std::error_code ec;
+        std::filesystem::create_directories(app::CacheDir(), ec);
+        if (!ec) std::filesystem::copy_file(app::ExeDir() / app::kGame.settings,
+            app::DataDir() / app::kGame.settings, std::filesystem::copy_options::skip_existing, ec);
+        if (ec) {
+            std::puts("Cannot initialize the launcher data folder. Check permissions and free space.");
+            return 1;
+        }
+    }
     // one log a session: a relaunch into another image carries on its predecessor's
     bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
     std::string log = app::kGame.log;
     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
-    logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
+    logx::Init((app::DataDir() / "logs").string(), log, relaunched);
     app::Load();
     if (app::kGame.init) app::kGame.init();
     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
     else app::LogSystem();
 
     app::GameFiles game;
-    if (!app::FindGame(game)) return 1;
-    app::MakeWindowIcons(game.xbe);
-    if (!app::PrepareGameCode(game)) return 1;
+    if (!app::FindGame(game, selected)) {
+        if (explicitGame) std::puts("wrong-input game Choose the USA FIFA Street 2 original Xbox ISO.");
+        return 2;
+    }
+    if (!prepareOnly) app::MakeWindowIcons(game.xbe);
+    if (!app::PrepareGameCode(game, prepareOnly)) {
+        if (prepareOnly) std::puts("Build failed. Check free space and logs/compile.log in the data folder.");
+        return 1;
+    }
+    if (prepareOnly) return 0;
 
     bool splash = app::OpenSplash(), handover = app::StartHandover();
 
@@ -475,7 +512,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         try {
             auto file = app::Instance() > 1 ? "mod-conflicts-" + std::to_string(app::Instance()) + ".txt"
                                             : std::string("mod-conflicts.txt");
-            std::ofstream report(app::ExeDir() / "logs" / file);
+            std::ofstream report(app::DataDir() / "logs" / file);
             auto count = maintenance::Conflicts(mods, report);
             health::conflicts = count;
             if (auto warnings = maintenance::CheckSources(mods, report))
@@ -486,10 +523,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
     if (!relaunched) {
         try {
-            maintenance::Snapshot(app::ExeDir() / hdd, app::ExeDir() / "SaveBackups" / hdd);
+            maintenance::Snapshot(app::DataDir() / hdd, app::DataDir() / "SaveBackups" / hdd);
         } catch (...) { LOGE("saves: backup failed, check free space and permissions"); }
     }
-    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
+    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::DataDir() / hdd).string())) {
         MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
                     MB_ICONERROR);
         return 1;

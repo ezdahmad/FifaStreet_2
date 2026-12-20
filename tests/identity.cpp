@@ -11,15 +11,16 @@ namespace fs = std::filesystem;
 struct Image { std::wstring exe; };
 struct Target { const Image* image; std::vector<uint8_t> xbe; std::string stamp; };
 fs::path ExeDir() { return fs::current_path() / "identity-fixture"; }
+fs::path CacheDir() { return ExeDir() / "cache"; }
 fs::path WorkDir(const Image&) { return ExeDir() / "compiler"; }
-fs::path CodeDll(const Image& i) { return ExeDir() / (i.exe + L".dll"); }
+fs::path CodeDll(const Image& i) { return CacheDir() / (i.exe + L".dll"); }
 // A deterministic stand-in isolates the cache logic from the digest library.
 std::string Sha1(const std::vector<uint8_t>& b) { return std::string(b.begin(), b.end()); }
 #define LOGE(...) std::printf(__VA_ARGS__)
 #include "app/build_identity.inc"
 #define CHECK(x) do { if (!(x)) { std::printf("failed line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 int main() {
-    CHECK(fs::create_directory(ExeDir()));
+    CHECK(fs::create_directories(CacheDir()));
     Image image{L"fixture"};
     Target target{&image, {'X'}, {}};
     auto exe = ExeDir() / "fixture.exe";

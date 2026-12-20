@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <fstream>
 #include <string_view>
 #include <thread>
@@ -87,7 +88,7 @@ int64_t NowMs() {
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
-fs::path CompilerDir() { return ExeDir() / "compiler"; }
+fs::path CompilerDir() { return CacheDir() / "compiler"; }
 
 // the config in compiler\config whose [xbe] path is this xbe; an included one has no path
 fs::path ConfigFor(const std::string& xbe) {
@@ -112,9 +113,9 @@ std::vector<Image> Images() {
 }
 
 fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
-fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll"); }
+fs::path CodeDll(const Image& image) { return CacheDir() / (image.exe + L".dll"); }
 std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
-fs::path CompileLog() { return ExeDir() / "logs" / "compile.log"; }
+fs::path CompileLog() { return DataDir() / "logs" / "compile.log"; }
 
 // keeps the failed step for the message the player sees; false, to return
 bool RecordFailure(const std::wstring& what) {
@@ -325,7 +326,11 @@ bool FinishJob(const Job& job, HANDLE process) {
     fs::rename(temp, job.object, ec);
     if (ec) return RecordFailure(L"Saving the compiled " + name + L" failed.");
     g_progress.bytes_done += job.bytes;
-    g_progress.files_done++;
+    auto done = ++g_progress.files_done;
+    if (!g_window && done % 8 == 0) {
+        std::printf("progress %.3f Compiling game code\n", 0.2 + 0.7 * done / g_progress.files_total.load());
+        std::fflush(stdout);
+    }
     return true;
 }
 
@@ -410,7 +415,7 @@ bool RestoreCompiler(Processes& run) {
     auto size = GetSystemDirectoryW(system, MAX_PATH);
     if (!size || size >= MAX_PATH) return RecordFailure(L"Cannot locate the Windows tools.");
     auto tar = fs::path(system) / "tar.exe";
-    auto scratch = ExeDir() / (L".repair-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+    auto scratch = CacheDir() / (L".repair-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
     if (!fs::create_directory(scratch)) return RecordFailure(L"Cannot stage compiler recovery.");
     struct Cleanup {
         fs::path dir;
@@ -427,7 +432,7 @@ bool RestoreCompiler(Processes& run) {
         return RecordFailure(L"Cannot restore compiler files. Check free space and folder permissions.");
     for (auto& file : fs::recursive_directory_iterator(scratch / "compiler")) {
         if (!file.is_regular_file()) continue;
-        auto dest = ExeDir() / file.path().lexically_relative(scratch);
+        auto dest = CacheDir() / file.path().lexically_relative(scratch);
         auto digest = remade::Sha256(file.path());
         if (digest.empty()) return RecordFailure(L"Cannot read the staged compiler files.");
         if (digest == remade::Sha256(dest)) continue;
@@ -689,7 +694,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 CloseWindowWith(hwnd, false);  // failed or stopped; ready stays up for the player's pick
                 return 0;
             }
-            if (std::getenv("FS2_START_AFTER_BUILD")) {
+            if (!std::getenv("FS2_WAIT_AFTER_BUILD") || std::getenv("FS2_START_AFTER_BUILD")) {
                 CloseWindowWith(hwnd, true);
                 return 0;
             }
@@ -760,7 +765,7 @@ void ShowFailure() {
 // the build on its own thread, the window on this one; false when it failed, the player stopped it, or chose Exit
 bool BuildWithWindow(std::vector<Target>& targets) {
     ULARGE_INTEGER available{};
-    if (GetDiskFreeSpaceExW(ExeDir().c_str(), &available, nullptr, nullptr) && available.QuadPart < kDiskNeeded) {
+    if (GetDiskFreeSpaceExW(CacheDir().c_str(), &available, nullptr, nullptr) && available.QuadPart < kDiskNeeded) {
         MessageBoxW(nullptr, L"Free at least 1 GB on the game drive to rebuild.", kGame.title, MB_ICONERROR);
         return false;
     }
@@ -790,7 +795,7 @@ bool BuildWithWindow(std::vector<Target>& targets) {
 
 }  // namespace
 
-bool PrepareGameCode(const GameFiles& game) {
+bool PrepareGameCode(const GameFiles& game, bool prepareOnly) {
     // one build at a time: a second copy of the game started meanwhile waits for it, then finds the DLL current
     std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
     HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
@@ -798,16 +803,31 @@ bool PrepareGameCode(const GameFiles& game) {
     if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {
         if (lock) CloseHandle(lock);
         RecordFailure(L"Cannot lock the game build folder.");
-        ShowFailure();
+        if (!prepareOnly) ShowFailure();
         return false;
     }
     std::vector<Image> images = Images();
     std::vector<Target> stale;
     bool ready = StaleTargets(game, images, stale);
     for (const Target& target : stale) LOGR("Game code: building %ls.dll", target.image->exe.c_str());
-    bool built = ready && (stale.empty() || BuildWithWindow(stale));
+    bool built = ready;
+    if (ready && !stale.empty()) {
+        if (prepareOnly) {
+            std::puts("progress 0.1 Preparing compiler");
+            std::fflush(stdout);
+            try { built = Build(stale); }
+            catch (const std::exception& e) {
+                LOGE("Game code: %s", e.what());
+                built = false;
+            }
+        } else built = BuildWithWindow(stale);
+    }
     ReleaseMutex(lock);
     CloseHandle(lock);
+    if (prepareOnly) {
+        if (built) std::puts(stale.empty() ? "progress 1 Already built" : "progress 1 Ready");
+        return built;
+    }
     if (!ready) ShowFailure();
     if (!built) return false;
     for (const Image& image : images)

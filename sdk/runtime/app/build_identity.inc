@@ -1,6 +1,6 @@
 // Keep the build identity outside compiler/ so removing build tools or copying
 // a known EXE/DLL pair does not invalidate the cache. This is a freshness check.
-fs::path IdentityFile(const Image& image) { return ExeDir() / (image.exe + L".build-id"); }
+fs::path IdentityFile(const Image& image) { return CacheDir() / (image.exe + L".build-id"); }
 
 std::string FileIdentity(const fs::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
