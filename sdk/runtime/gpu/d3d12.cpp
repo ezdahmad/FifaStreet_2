@@ -321,6 +321,7 @@ bool LatchCpuWrite(Target& t) {
 }
 
 struct Tex {
+    bool startupFont = false;
     ComPtr<ID3D12Resource> res;
     TextureDesc d;
     DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
@@ -639,6 +640,7 @@ private:
     ID3D12Resource* BindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi,
                                      DrawTextures& stages);
     bool CreateTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, uint64_t key);
+    ComPtr<ID3D12Resource> startupAtlas_;
     void UploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p, const uint32_t* colours,
                        bool same);
     void UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std::vector<uint8_t>& px, uint32_t pitch);
@@ -1465,6 +1467,7 @@ ComPtr<ID3D12Resource> D3D12Backend::CreatePixelTexture(const std::vector<uint8_
     D3D12_RESOURCE_DESC td = Texture2DDesc(DXGI_FORMAT_B8G8R8A8_UNORM, w, h);
     dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                   IID_PPV_ARGS(&tex));
+    if (!tex) return {};
     uint32_t row = UploadPitch(w * 4);
     Alloc a = Upload(uint64_t(row) * h, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
     for (uint32_t y = 0; y < h; y++) std::memcpy(a.cpu + size_t(y) * row, &px[size_t(y) * pitch], w * 4);
@@ -1495,6 +1498,7 @@ void D3D12Backend::UploadTarget(Target& t, const Surface& s) {
         DecodeLevel(d, 0, 0, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), nullptr, px, pitch);
     }
     ComPtr<ID3D12Resource> tex = CreatePixelTexture(px, pitch, d.width, d.height);
+    if (!tex) return;
     Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     SetBlitTarget(Cpu(rtv_heap_.Get(), t.view, rtv_inc_), t.w, t.h);
     float uv[4] = {0, 0, 1, 1};
@@ -1942,6 +1946,23 @@ void D3D12Backend::UploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo
             DecodeLevel(d, l, f, p, colours, px, pitch);
             if (ext_) ext_->Decoded(d, fi, f, l, px, pitch, tx.flags);
             UploadTextureLevel(tx, f, l, px, pitch);
+            // Keep the guest dimensions for pixel-space UVs. Match the full Xbox boot atlas.
+            if (d.format == 31 && d.width == 256 && d.height == 103 && d.levels == 1 &&
+                !d.cube && d.depth == 1 && tx.fmt == DXGI_FORMAT_B8G8R8A8_UNORM) {
+                tx.startupFont = app::Sha1(px) == "8a2a5384620452c0614f0cd841a43ac325c19fda";
+                if (tx.startupFont && !startupAtlas_) {
+                    auto path = app::ExeDir() / "resources" / "fonts" / "startup.bgra";
+                    if (auto* file = _wfopen(path.c_str(), L"rb")) {
+                        std::vector<uint8_t> pixels(2048 * 824 * 4);
+                        bool valid = fread(pixels.data(), 1, pixels.size(), file) == pixels.size() && fgetc(file) == EOF;
+                        fclose(file);
+                        if (valid) {
+                            startupAtlas_ = CreatePixelTexture(pixels, 2048 * 4, 2048, 824);
+                            if (startupAtlas_) LOGR("Text: startup font 8x");
+                        }
+                    }
+                }
+            }
         }
     }
     Transition(tx.res.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -2012,7 +2033,7 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const 
     FillTextureView(tx, d, stages.sv[stage]);
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
     if (ext_) ext_->Sampled(d, nullptr, tx.flags, info);
-    return tx.res.Get();
+    return tx.startupFont && startupAtlas_ ? startupAtlas_.Get() : tx.res.Get();
 }
 
 ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTextures& stages) {
