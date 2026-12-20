@@ -6,7 +6,7 @@
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
-[Download the game](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [HD Texture Mod](#hd-texture-mod) | [Update](#how-to-update) | [Graphics](#display--graphics) | [Mods](#mods) | [Roadmap](#roadmap)
+[Download the game](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [HD Texture Mod](#hd-texture-mod) | [Keyboard controls](#keyboard-controls) | [Update](#how-to-update) | [Graphics](#display--graphics) | [Mods](#mods) | [Roadmap](#roadmap)
 
 Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 
@@ -22,6 +22,30 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 ![FIFA Street 2 Remade main menu](docs/fs2-1.jpg)
 
 ![Brazil versus England in FIFA Street 2 Remade](docs/fs2-2.jpg)
+
+## Keyboard controls
+
+You can play with just a keyboard. Press **Esc** at the **Press Start** screen. In menus, use the arrow keys to navigate, **Enter** to select and **Backspace** to go back.
+
+| Xbox control | Default keyboard keys |
+| --- | --- |
+| Left stick (movement) | W (up), A (left), S (down), D (right) |
+| Right stick (tricks) | Numpad 8 (up), 4 (left), 2 (down), 6 (right) |
+| D-pad | Arrow keys |
+| A | K or Enter |
+| B | L or Backspace |
+| X | J or F |
+| Y | I or R |
+| Left trigger | Space |
+| Right trigger | Left Shift |
+| Black | E |
+| White | Q |
+| Left stick click | Z |
+| Right stick click | C |
+| Start | Esc |
+| Back | Tab |
+
+If your keyboard has no number pad, you can use the mouse for tricks with `mouse = true` in `settings.toml`. For keyboard-only play, set `keyboard = true` and `mouse = false`.
 
 ## What changed
 
