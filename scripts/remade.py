@@ -22,7 +22,7 @@ def pack_data(root, pack):
 
 
 def package_textures(hd_mods, output):
-    """Leave existing mod lists untouched when players extract this ZIP."""
+    """Provide a ready-to-use mod list beside the combined pack."""
     pack = 'HD Texture Mod'
     output.mkdir(parents=True, exist_ok=True)
     version = '2.1.2'
@@ -39,16 +39,18 @@ def package_textures(hd_mods, output):
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, source in files.items():
             archive.write(source, name, compress_type=zipfile.ZIP_STORED if name.endswith(".mp4") else zipfile.ZIP_DEFLATED)
+        archive.writestr('active.txt', pack + '\r\n')
         archive.writestr('INSTALL-HD-Texture-Mod.txt',
                          f'HD Texture Mod {version} for FIFA Street 2 Remade\n'
                          'Includes HD textures and both 1080p intro videos.\n\n'
-                         '1. Extract the ZIP.\n'
-                         '2. Move the "HD Texture Mod" folder into the mods folder next to FIFAStreet2.exe.\n'
-                         '3. Open or create mods/active.txt. Add this line once and save the file.\n\n'
-                         'HD Texture Mod\n\n'
+                         '1. Close the game and extract the ZIP.\n'
+                         '2. Open the folder containing FIFAStreet2.exe. Create a mods folder if needed.\n'
+                         '3. Copy the "HD Texture Mod" folder and active.txt into mods.\n'
+                         '   Already have active.txt? Keep yours and add HD Texture Mod on its own line once.\n'
                          '4. Launch the game and enjoy!\n')
     with zipfile.ZipFile(path) as archive:
-        if archive.testzip() is not None or len(archive.namelist()) != len(files) + 1:
+        if (archive.testzip() is not None or len(archive.namelist()) != len(files) + 2
+                or archive.read('active.txt').decode().splitlines() != [pack]):
             raise ValueError('Texture ZIP verification failed')
     with path.open('rb') as f:
         print(path, hashlib.file_digest(f, 'sha256').hexdigest())

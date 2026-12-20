@@ -39,14 +39,10 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 
 **[Download the optional HD Texture Mod 2.1.2](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.1.1/FifaStreet2-Remade-2.1.2-HD-Texture-Mod.zip)** (646 MB, textures and both clips)
 
-1. Extract the ZIP.
-2. Move the `HD Texture Mod` folder into the `mods` folder next to `FIFAStreet2.exe`.
-3. Open or create `mods/active.txt`. Add this line once and save the file.
-
-   ```text
-   HD Texture Mod
-   ```
-
+1. Close the game and extract the ZIP.
+2. Open the folder containing `FIFAStreet2.exe`. Create a `mods` folder if needed.
+3. Copy the `HD Texture Mod` folder and `active.txt` into `mods`.
+   **Already have `active.txt`?** Keep yours and add `HD Texture Mod` on its own line once.
 4. Launch the game and enjoy!
 
 The mod aligns the shadows behind the copyright and maintainer credit on the title screen. It also refreshes all 359 menu portraits, including Kaká, and softens the main menu highlight. It fixes the yellow Adidas top thumbnail, portrait placement in Upgrade Skills and the Trick Book highlight.
