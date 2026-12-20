@@ -43,7 +43,6 @@ Remade loads optional packs from the `mods` folder beside `FIFAStreet2.exe`. The
 1. Close the game and extract the ZIP.
 2. Open the folder containing `FIFAStreet2.exe`. Create a `mods` folder if needed.
 3. Copy the `HD Texture Mod` folder and `active.txt` into `mods`.
-   **Already have `active.txt`?** Keep yours and add `HD Texture Mod` on its own line once.
 4. Launch the game and enjoy!
 
 ### Load order

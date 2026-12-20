@@ -46,7 +46,6 @@ def package_textures(hd_mods, output):
                          '1. Close the game and extract the ZIP.\n'
                          '2. Open the folder containing FIFAStreet2.exe. Create a mods folder if needed.\n'
                          '3. Copy the "HD Texture Mod" folder and active.txt into mods.\n'
-                         '   Already have active.txt? Keep yours and add HD Texture Mod on its own line once.\n'
                          '4. Launch the game and enjoy!\n')
     with zipfile.ZipFile(path) as archive:
         if (archive.testzip() is not None or len(archive.namelist()) != len(files) + 2
