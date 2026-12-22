@@ -1,10 +1,10 @@
 # FIFA Street 2 Remade
 
-**[Optional HD Texture Mod](#hd-texture-mod)** | **Built-in 4x text** | **Up to 120 FPS**
-
-**Every HD texture in the mod was remade from scratch.** The optional mod also includes two remastered 1080p opening clips in 16:9.
+**Native Windows port** | **Up to 120 FPS with interpolation** | **4x text** | **[Optional HD Texture Mod](#hd-texture-mod)**
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
+
+**New in the [2.3.0 source build](REMADE.md)** — True 16:9 internal rendering, more reliable match loading and better handling of display issues. The [latest Windows download](https://github.com/ezdahmad/FifaStreet_2/releases/latest) is still 2.2.0.
 
 [Download the game](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [HD Texture Mod](#hd-texture-mod) | [Update](#how-to-update) | [Graphics](#display--graphics) | [Keyboard controls](#keyboard-controls) | [Mods](#mods) | [Roadmap](#roadmap)
 
@@ -17,25 +17,27 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 
 Easy Setup remembers your ISO and starts the game automatically after the first build. Keep the ISO in place. If you already have it in `assets`, the game finds it automatically.
 
-**Optional upgrade** - [Install the HD Texture Mod](#hd-texture-mod) for sharper menus, button prompts, portraits, loading screens and HUD artwork. It also includes **two 1080p clips**, EA Sports BIG and the FIFA Street 2 intro.
+## Features
+
+| Feature | What you get |
+| --- | --- |
+| **True 16:9 rendering (2.3.0)** | Full 3840 × 2160 rendering at 4K and 100% scale with upscaling off. Menus and HUD keep their layout. Original 4:3 mode remains available. |
+| **Frame rate** | 60 FPS gameplay with optional frame interpolation to 120 FPS, enabled by default. |
+| **Anti-aliasing** | SMAA 1x, MSAA 2x, 4x or 8x, and Off. MSAA 4x is the default on supported hardware. |
+| **Upscaling** | NVIDIA DLSS, AMD FSR and Intel XeSS on compatible hardware, with quality presets and adjustable FSR sharpness. |
+| **[Display & Graphics](#display--graphics)** | Fullscreen, borderless and windowed modes, 50–150% render scale, anisotropic filtering, VSync and variable refresh rate (VRR). Unconfirmed changes revert after 15 seconds. |
+| **Menus and HUD** | Built-in 4x fonts, Xbox button prompts, a clearer player indicator and an Exit to Desktop option. |
+| **[Optional HD Texture Mod](#hd-texture-mod)** | Menu, HUD and loading screen textures remade from scratch, plus all 359 player portraits. |
+| **HD videos** | The mod includes the EA Sports BIG and game intros in 1080p widescreen. Built-in FFmpeg playback keeps the original audio and skip controls. |
+| **Controls** | Xbox, PlayStation and Switch controllers, [keyboard-only play](#keyboard-controls) and optional mouse controls for tricks. |
+| **Visual fixes** | Less shadow flicker, a fix for flashing banners at Barra Beach and a fix for the diagonal seam in London. |
+| **Setup and saves** | Automatic ISO detection, offline compiler repair, RecompLauncher support and up to five backups of changed saves. |
+| **[Mod support](#mods)** | Enable multiple packs, set their load order and check a conflict report. |
+| **Stability (2.3.0)** | Matches wait for stadium and player assets. Oversized borderless resolutions fit the desktop. Graphics errors include troubleshooting steps. |
 
 ![FIFA Street 2 Remade main menu](docs/fs2-1.jpg)
 
 ![Brazil versus England in FIFA Street 2 Remade](docs/fs2-2.jpg)
-
-## What changed
-
-| Feature | What you get |
-| --- | --- |
-| Stability | Match startup waits for stadium and player assets. Graphics failures show troubleshooting steps. Oversized borderless resolutions fit the desktop. |
-| Text | Built-in 4x fonts for menus, overlays and the HUD, including widescreen layouts |
-| Motion | 60 FPS gameplay with optional interpolation to 120 FPS, a clearer player indicator and less shadow flicker |
-| Display | Borderless at desktop resolution by default, plus windowed and fullscreen modes |
-| Anti-aliasing | MSAA 4x by default on supported GPUs, with MSAA 2x, MSAA 8x, SMAA 1x and Off available |
-| Venues | Fixes for the flashing banners at Barra Beach and the diagonal seam in London |
-| Menus | Xbox button prompts and Exit to Desktop below Radio Stations |
-| Startup | A clean transition to EA Sports BIG and support for 1080p replacement videos |
-| Saves | Up to five automatic backups of changed saves |
 
 ## HD Texture Mod
 
@@ -52,7 +54,7 @@ The 2.2.0 mod adds space between the Skill Bills and Player labels and their num
 
 ## Display & Graphics
 
-The 2.3.0 source build renders widescreen gameplay at 16:9 internally. At 4K and 100% render scale, the game draws 3840 x 2160 pixels. The existing HD Texture Mod works without changes.
+**Render scale in 2.3.0** controls how much detail the game draws before fitting the picture to your screen. At 4K with upscaling off, 100% renders at 3840 × 2160 and 150% renders at 5760 × 3240. Both show the same 16:9 view. Start at 100% and try 150% if your GPU has room to spare.
 
 Press **F11** or open **Options > Options > Display & Graphics**. Use the arrow keys or D-pad to change resolution, render scale, texture filtering, VSync, VRR and frame interpolation. Compatible systems can also use DLSS, FSR or XeSS.
 
