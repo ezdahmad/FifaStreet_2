@@ -128,7 +128,7 @@ static void Draw(double now) {
     const char* names[]={"Display mode","Resolution","Frame interpolation","VSync","Variable refresh (VRR)",
         "Anti-Aliasing","Upscaler","Upscaler quality","FSR sharpness","Render scale","Anisotropic filtering","Apply & Save"};
     const char* tips[]={"Borderless uses the desktop. Windowed opens a resizable window.",
-        "In borderless mode this sets the render resolution.",
+        "Borderless mode fits the resolution to your desktop. Render scale still applies.",
         "The game runs at 60 FPS. Interpolation adds one frame between each pair.",
         "Wait for the display refresh to reduce tearing.",
         "VRR requires a compatible monitor with adaptive sync enabled. It overrides VSync.",

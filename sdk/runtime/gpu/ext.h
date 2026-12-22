@@ -30,6 +30,8 @@ struct Target {
     bool ms_dirty = false;
     bool depth = false;
     uint32_t gw = 0, gh = 0, w = 0, h = 0;
+    float ScaleX() const { return gw ? float(w) / gw : 1.f; }
+    float ScaleY() const { return gh ? float(h) / gh : 1.f; }
     uint32_t view = 0;
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
     uint32_t data = 0, bytes = 0;

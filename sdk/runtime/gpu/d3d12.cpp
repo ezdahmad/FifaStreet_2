@@ -33,6 +33,7 @@
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/backend.h"
+#include "gpu/raster_size.h"
 #include "gpu/upscale.h"
 #include "gpu/ext.h"
 #include "gpu/shaders.h"
@@ -436,9 +437,86 @@ const char* BreadcrumbName(D3D12_AUTO_BREADCRUMB_OP op) {
     return unsigned(op) < std::size(names) ? names[op] : "other";
 }
 
-// a Present that found the device gone: the reason and what DRED kept go to the log, then the crash path (a dump,
-// and the launcher's error report)
+// the player told why the game closes, in the system's language, before the crash path: the launcher only said it
+// closed with code 0xC0000409, which is abort's (reports 1645/1649-1652, an integrated GPU hung in a gamebreaker).
+// The box goes onto the game's monitor (it would open on the main one) and over the borderless window
+HHOOK g_box_hook = nullptr;
+LRESULT CALLBACK BoxToGameMonitor(int code, WPARAM wp, LPARAM lp) {
+    if (code == HCBT_ACTIVATE) {
+        HWND box = reinterpret_cast<HWND>(wp);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        RECT r{};
+        if (GetMonitorInfoW(MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTOPRIMARY), &mi) &&
+            GetWindowRect(box, &r)) {
+            const RECT& m = mi.rcWork;
+            int w = r.right - r.left, h = r.bottom - r.top;
+            SetWindowPos(box, HWND_TOPMOST, m.left + (m.right - m.left - w) / 2, m.top + (m.bottom - m.top - h) / 2, 0, 0,
+                         SWP_NOSIZE);
+        }
+        UnhookWindowsHookEx(g_box_hook);
+        g_box_hook = nullptr;
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+void Tell(const wchar_t* text) {
+    if (HWND w = static_cast<HWND>(app::Window())) ShowWindowAsync(w, SW_MINIMIZE);
+    g_box_hook = SetWindowsHookExW(WH_CBT, BoxToGameMonitor, nullptr, GetCurrentThreadId());
+    MessageBoxW(nullptr, text, app::kGame.short_title, MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+    if (g_box_hook) UnhookWindowsHookEx(g_box_hook);
+    g_box_hook = nullptr;
+}
+
+void TellGpuLost() {
+    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+    case LANG_PORTUGUESE:
+        Tell(L"O jogo perdeu a conex\u00e3o com a placa de v\u00eddeo e precisa fechar.\n\n"
+             L"Ao reiniciar, pressione F11 e reduza o MSAA ou a escala de renderiza\u00e7\u00e3o. "
+             L"Se o problema persistir, atualize o driver de v\u00eddeo.");
+        break;
+    case LANG_SPANISH:
+        Tell(L"El juego perdi\u00f3 la conexi\u00f3n con la tarjeta gr\u00e1fica y debe cerrarse.\n\n"
+             L"Al reiniciar, pulsa F11 y reduce el MSAA o la escala de renderizado. "
+             L"Si el problema persiste, actualiza el controlador de la tarjeta gr\u00e1fica.");
+        break;
+    default:
+        Tell(L"The game lost access to the graphics device and needs to close.\n\n"
+             L"After restarting, press F11 and lower MSAA or render scale. "
+             L"If this keeps happening, update your graphics driver.");
+    }
+}
+void TellNoRenderer() {
+    const wchar_t* text;
+    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+    case LANG_PORTUGUESE:
+        text = L"N\u00e3o foi poss\u00edvel iniciar o Direct3D 12, ent\u00e3o o jogo precisa fechar.\n\n"
+               L"No Windows: atualize o driver da placa de v\u00eddeo e confira se ela aceita o Direct3D 12.\n"
+               L"No Linux e no SteamOS: feche o jogo por completo e abra de novo; se continuar, atualize o Proton.\n\n"
+               L"O motivo est\u00e1 no arquivo de log, na pasta logs.";
+        break;
+    case LANG_SPANISH:
+        text = L"No se pudo iniciar Direct3D 12, as\u00ed que el juego tiene que cerrarse.\n\n"
+               L"En Windows: actualiza el controlador de la tarjeta gr\u00e1fica y comprueba que admite Direct3D 12.\n"
+               L"En Linux y SteamOS: cierra el juego por completo y \u00e1brelo otra vez; si sigue igual, actualiza "
+               L"Proton.\n\nEl motivo est\u00e1 en el archivo de registro, en la carpeta logs.";
+        break;
+    default:
+        text = L"Direct3D 12 could not be started, so the game has to close.\n\n"
+               L"Check that your GPU supports Direct3D 12 and update your graphics driver. "
+               L"On Linux or SteamOS, try updating Proton.\n\nSee the logs folder for details.";
+        break;
+    }
+    Tell(text);
+}
+
+// a Present that found the device gone: the reason and what DRED kept go to the log, the player is told, then the
+// crash path (a dump, and the launcher's error report)
 void CheckPresent(ID3D12Device* dev, HRESULT hr) {
+#ifdef FS2_STABILITY_TESTS
+    // Simulate a failed Present without removing a real device.
+    if (std::getenv("FS2_TEST_GPU_LOST")) hr = DXGI_ERROR_DEVICE_REMOVED;
+#endif
     if (hr != DXGI_ERROR_DEVICE_REMOVED && hr != DXGI_ERROR_DEVICE_RESET && hr != DXGI_ERROR_DEVICE_HUNG) {
         if (FAILED(hr)) LOG_FIRST(8, "d3d12: Present failed: %08lX", (unsigned long)hr);
         return;
@@ -468,6 +546,7 @@ void CheckPresent(ID3D12Device* dev, HRESULT hr) {
         }
     }
     logx::Flush();
+    TellGpuLost();
     std::abort();
 }
 
@@ -658,11 +737,9 @@ private:
     ID3D12PipelineState* EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
     void FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps, D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const;
     void ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d);
-    float TargetScale() const;  // host pixels per console pixel of the bound target
-    float RenderTargetShift(const State& s, const DrawShaders& sh) const;
     void UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
                          GuestExtent size, DrawConstants& c);
-    void FillTextureConstants(const State& s, const DrawShaders& sh, const DrawTextures& stages, DrawConstants& c);
+    void FillTextureConstants(const State& s, const DrawTextures& stages, DrawConstants& c);
     void FillTexelConstants(int i, const TextureDesc& d, const DrawTextures& stages, DrawConstants& c);
     void CaptureDraw(const State& s, uint32_t prim, uint32_t count, const PsoKey& k, const DrawConstants& c,
                      const DrawTextures& stages);
@@ -673,7 +750,7 @@ private:
     void CaptureShader(const char* kind, uint64_t key, const std::string& src);
     void SetTextureViewsAndSamplers(const State& s, const Assembled& a, DrawTextures& stages);
     uint32_t EnsureStageSamplers(const State& s, const DrawTextures& stages, bool clamp);
-    void SetViewportScissor(const State& s, uint32_t gw);
+    void SetViewportScissor(const State& s, GuestExtent size);
     void SetBlendFactorStencilRef(const State& s);
     void DrawGeometry(const Assembled& a);
     void UploadVertexBuffers(const Assembled& a);
@@ -691,12 +768,12 @@ private:
     // Init, in order, each callee right after its caller
     bool CreateDevice();
     bool CreateSwapChain(HWND hwnd);
-    void CreateHeaps();
+    bool CreateHeaps();
     uint32_t CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE t, uint32_t n, bool visible, ComPtr<ID3D12DescriptorHeap>& out);
-    void CreateBackBufferViews();
+    bool CreateBackBufferViews();
     bool CreateRootSignature();
-    void CreateFrames();
-    void CreateGammaLut();
+    bool CreateFrames();
+    bool CreateGammaLut();
     void LoadSettings();
     // Present, in call order, each callee right after its caller; DrawFrame runs the two after it
     void FinishCapture(const Surface& front);
@@ -841,6 +918,11 @@ private:
     uint32_t bb_w_ = 0;
     uint32_t bb_h_ = 0;
     float scale_ = 1.0f;
+    bool wide_frame_ = false;
+    bool WideFrame() const {
+        static const bool legacy = std::getenv("FS2_LEGACY_RASTER") != nullptr;
+        return !legacy && !ext_ && app::Widescreen();
+    }
     // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
     struct Late {
         ComPtr<ID3D12Resource> rb[kFrames];
@@ -949,19 +1031,33 @@ private:
     uint64_t fps_n_ = 0;
 };
 
+static bool GraphicsOk(HRESULT hr, const char* operation) {
+    if (SUCCEEDED(hr)) return true;
+    LOGE("d3d12: %s failed (%08lX)", operation, (unsigned long)hr);
+    return false;
+}
+
 bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     guest_w_ = width;
     guest_h_ = height;
     HWND hwnd = static_cast<HWND>(app::Window());
-    if (!CreateDevice()) return false;
-    if (!CreateSwapChain(hwnd)) return false;
-    CreateHeaps();
-    CreateBackBufferViews();
-    if (!CreateRootSignature()) return false;
-    CreateFrames();
-    CreateGammaLut();
-    ImGui_ImplDX12_Init(dev_.Get(), kFrames, DXGI_FORMAT_B8G8R8A8_UNORM, ui_heap_.Get(),
-                        ui_heap_->GetCPUDescriptorHandleForHeapStart(), ui_heap_->GetGPUDescriptorHandleForHeapStart());
+    auto failed = [] {
+        logx::Flush();
+        TellNoRenderer();
+        return false;
+    };
+    if (!CreateDevice()) return failed();
+    if (!CreateSwapChain(hwnd)) return failed();
+    if (!CreateHeaps()) return failed();
+    if (!CreateBackBufferViews()) return failed();
+    if (!CreateRootSignature()) return failed();
+    if (!CreateFrames()) return failed();
+    if (!CreateGammaLut()) return failed();
+    if (!ImGui_ImplDX12_Init(dev_.Get(), kFrames, DXGI_FORMAT_B8G8R8A8_UNORM, ui_heap_.Get(),
+                        ui_heap_->GetCPUDescriptorHandleForHeapStart(), ui_heap_->GetGPUDescriptorHandleForHeapStart())) {
+        LOGE("d3d12: UI initialization failed");
+        return failed();
+    }
     LoadSettings();
     Begin();
     LOGI("d3d12: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
@@ -974,17 +1070,33 @@ bool D3D12Backend::CreateDevice() {
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dbg)))) dbg->EnableDebugLayer();
     }
     EnableDred();
-    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)))) return false;
+    if (HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)); FAILED(hr)) {
+        LOGE("d3d12: no DXGI factory: %08lX", (unsigned long)hr);
+        return false;
+    }
     // dedicated GPU first on hybrid laptops
     ComPtr<IDXGIFactory6> f6;
     ComPtr<IDXGIAdapter1> adapter;
     if (SUCCEEDED(factory_.As(&f6))) {
         f6->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter));
     }
-    if (FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev_))) &&
-        FAILED(D3D12CreateDevice((adapter = nullptr).Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev_)))) {
-        LOGE("d3d12: no device");
-        return false;
+#ifdef FS2_STABILITY_TESTS
+    static const bool none = std::getenv("FS2_TEST_NO_DEVICE") != nullptr;
+#else
+    constexpr bool none = false;
+#endif
+    auto make = [&](IDXGIAdapter1* a) {
+        return none ? E_FAIL : D3D12CreateDevice(a, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev_));
+    };
+    if (HRESULT first = make(adapter.Get()); FAILED(first)) {
+        DXGI_ADAPTER_DESC1 fd{};
+        if (adapter) adapter->GetDesc1(&fd);
+        adapter = nullptr;
+        if (HRESULT hr = make(nullptr); FAILED(hr)) {
+            LOGE("d3d12: no device: %08lX on %ls, %08lX on the default adapter", (unsigned long)first,
+                 fd.Description[0] ? fd.Description : L"(no adapter)", (unsigned long)hr);
+            return false;
+        }
     }
     DXGI_ADAPTER_DESC1 ad{};
     if (adapter) adapter->GetDesc1(&ad);
@@ -995,7 +1107,7 @@ bool D3D12Backend::CreateDevice() {
     LOGR("D3D12 adapter: %ls", adapter ? ad.Description : L"default");
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_));
+    if (!GraphicsOk(dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_)), "CreateCommandQueue")) return false;
     ComPtr<IDXGIFactory5> f5;
     BOOL tear = FALSE;
     if (SUCCEEDED(factory_.As(&f5))) f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tear, sizeof(tear));
@@ -1018,13 +1130,12 @@ bool D3D12Backend::CreateSwapChain(HWND hwnd) {
     sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     sd.Flags = tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
     ComPtr<IDXGISwapChain1> sc1;
-    if (FAILED(factory_->CreateSwapChainForHwnd(queue_.Get(), hwnd, &sd, nullptr, nullptr, &sc1))) {
-        LOGE("d3d12: no swap chain");
+    if (HRESULT hr = factory_->CreateSwapChainForHwnd(queue_.Get(), hwnd, &sd, nullptr, nullptr, &sc1); FAILED(hr)) {
+        LOGE("d3d12: no swap chain: %08lX", (unsigned long)hr);
         return false;
     }
     factory_->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
-    sc1.As(&swap_);
-    return true;
+    return GraphicsOk(sc1.As(&swap_), "swap chain interface");
 }
 
 uint32_t D3D12Backend::CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE t, uint32_t n, bool visible,
@@ -1033,25 +1144,28 @@ uint32_t D3D12Backend::CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE t, uint32_t n, bool
     hd.Type = t;
     hd.NumDescriptors = n;
     hd.Flags = visible ? D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE : D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-    dev_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&out));
+    if (!GraphicsOk(dev_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&out)), "CreateDescriptorHeap")) return 0;
     return dev_->GetDescriptorHandleIncrementSize(t);
 }
 
-void D3D12Backend::CreateBackBufferViews() {
+bool D3D12Backend::CreateBackBufferViews() {
     for (int i = 0; i < kFrames; i++) {
-        swap_->GetBuffer(i, IID_PPV_ARGS(&bb_[i]));
+        if (!GraphicsOk(swap_->GetBuffer(i, IID_PPV_ARGS(&bb_[i])), "GetBuffer")) return false;
         dev_->CreateRenderTargetView(bb_[i].Get(), nullptr, Cpu(rtv_heap_.Get(), kRtvCount + i, rtv_inc_));
     }
+    return true;
 }
 
-void D3D12Backend::CreateHeaps() {
+bool D3D12Backend::CreateHeaps() {
     srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount, true, srv_heap_);
     smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
     rtv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvCount + kFrames, false, rtv_heap_);
     dsv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
-    CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
+    if (!srv_inc_ || !smp_inc_ || !rtv_inc_ || !dsv_inc_ ||
+        !CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_)) return false;
     for (uint32_t i = kRtvCount; i-- > 0;) free_rtv_.push_back(i);
     for (uint32_t i = kDsvCount; i-- > 0;) free_dsv_.push_back(i);
+    return true;
 }
 
 bool D3D12Backend::CreateRootSignature() {
@@ -1079,36 +1193,42 @@ bool D3D12Backend::CreateRootSignature() {
     rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     ComPtr<ID3DBlob> rs;
     ComPtr<ID3DBlob> err;
-    if (FAILED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &rs, &err))) return false;
-    dev_->CreateRootSignature(0, rs->GetBufferPointer(), rs->GetBufferSize(), IID_PPV_ARGS(&root_));
-    return true;
+    if (!GraphicsOk(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &rs, &err), "serialize root signature")) return false;
+    return GraphicsOk(dev_->CreateRootSignature(0, rs->GetBufferPointer(), rs->GetBufferSize(),
+                                               IID_PPV_ARGS(&root_)), "CreateRootSignature");
 }
 
-void D3D12Backend::CreateFrames() {
+bool D3D12Backend::CreateFrames() {
     for (auto& f : frames_) {
-        dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&f.alloc));
+        if (!GraphicsOk(dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&f.alloc)), "CreateCommandAllocator")) return false;
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
         D3D12_RESOURCE_DESC bd = BufferDesc(kUploadSize);
-        dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                      IID_PPV_ARGS(&f.upload));
-        f.upload->Map(0, nullptr, reinterpret_cast<void**>(&f.map));
+        if (!GraphicsOk(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                      IID_PPV_ARGS(&f.upload)), "frame upload buffer")) return false;
+        if (!GraphicsOk(f.upload->Map(0, nullptr, reinterpret_cast<void**>(&f.map)), "Map")) return false;
     }
-    dev_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_));
+    if (!GraphicsOk(dev_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)), "CreateFence")) return false;
     event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frames_[0].alloc.Get(), nullptr, IID_PPV_ARGS(&cl_));
+    if (!event_) {
+        LOGE("d3d12: fence event creation failed (%lu)", GetLastError());
+        return false;
+    }
+    return GraphicsOk(dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frames_[0].alloc.Get(),
+                                             nullptr, IID_PPV_ARGS(&cl_)), "CreateCommandList");
 }
 
 // gamma ramp as a 256 x 1 lookup
-void D3D12Backend::CreateGammaLut() {
+bool D3D12Backend::CreateGammaLut() {
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
     D3D12_RESOURCE_DESC td = Texture2DDesc(DXGI_FORMAT_B8G8R8A8_UNORM, 256, 1);
-    dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                  IID_PPV_ARGS(&lut_));
+    return GraphicsOk(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                   nullptr, IID_PPV_ARGS(&lut_)), "gamma lookup texture");
 }
 
 void D3D12Backend::LoadSettings() {
     scale_ = app::RenderScale(guest_h_);
     ext_ = g_extension.get();
+    wide_frame_ = WideFrame();
     app::video::sampleMask = 0;
     for (UINT count : {2u, 4u, 8u}) {
         auto supports = [&](DXGI_FORMAT format) {
@@ -1242,8 +1362,11 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator 
 bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
     float sc = scale_;
     if (ext_) ext_->MakeTarget(s, t.depth, t.gw, t.gh, sc, t.fmt);
-    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
-    t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
+    const bool frame = t.gw == guest_w_ && t.gh == guest_h_;
+    auto size = RasterDimensions(t.gw, t.gh, sc, frame && wide_frame_);
+    t.w = size.w;
+    t.h = size.h;
+    if (frame && !t.depth) LOG_FIRST(6, "display: %ux%u guest rendered at %ux%u", t.gw, t.gh, t.w, t.h);
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
     D3D12_RESOURCE_DESC td = Texture2DDesc(DXGI_FORMAT_UNKNOWN, t.w, t.h);
     D3D12_CLEAR_VALUE cv{};
@@ -1260,7 +1383,7 @@ bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
         t.state = D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
     // Match full-size color and depth surfaces. Small shadow maps and post effects stay single-sampled.
-    if (samples_ > 1 && t.gw == guest_w_ && t.gh == guest_h_) {
+    if (samples_ > 1 && frame) {
         td.SampleDesc.Count = samples_;
         t.ms_state = t.state;
         if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, t.ms_state, &cv,
@@ -1859,19 +1982,6 @@ void D3D12Backend::ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
     d.RasterizerState.FrontCounterClockwise = FALSE;
 }
 
-float D3D12Backend::TargetScale() const {
-    const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
-    if (!t || !t->gw) return 1;
-    return float(t->w) / float(t->gw);
-}
-
-// the XDK's screen space offset puts the console's positions half a pixel right and down of the host's, unless a
-// program writes them without c-37; render target reads move back that far (TexUv)
-float D3D12Backend::RenderTargetShift(const State& s, const DrawShaders& sh) const {
-    bool offset = !sh.prog || ReadsViewportOffset(s.vs->program);
-    return offset ? -0.5f * TargetScale() : 0.0f;
-}
-
 ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) {
     uint64_t h = Hash(&k, sizeof(k));
     auto it = psos_.find(h);
@@ -1913,7 +2023,7 @@ ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const
     info.kind = kTex2D;
     // a pass shrinking it averages each tap over a console texel, else upscaled taps skip texels and ghost
     Target* rt = FindTarget(s.rt, false);
-    float k = float(t.w) / (t.gw * stages.k[stage]);
+    float k = std::max(t.ScaleX(), t.ScaleY()) / stages.k[stage];
     if (!t.depth && box && k > kUpscaledMin && rt && rt != &t && (t.gw > rt->gw || t.gh > rt->gh)) {
         stages.wide[stage] = k;
         info.flags |= kTexWide;
@@ -2429,12 +2539,11 @@ void D3D12Backend::FillTexelConstants(int i, const TextureDesc& d, const DrawTex
     }
 }
 
-void D3D12Backend::FillTextureConstants(const State& s, const DrawShaders& sh, const DrawTextures& stages,
+void D3D12Backend::FillTextureConstants(const State& s, const DrawTextures& stages,
                                         DrawConstants& c) {
     for (int i = 0; i < 4; i++) {
         TextureDesc d;
         if (s.textures[size_t(i)] && Describe(s.textures[size_t(i)], d)) FillTexelConstants(i, d, stages, c);
-        if (stages.rt[i]) c.rtshift[i] = RenderTargetShift(s, sh);
         const auto& t = s.tss[size_t(i)];
         c.bump[i][0] = Bits(t[kTssBumpEnvMat00]);
         c.bump[i][1] = Bits(t[kTssBumpEnvMat01]);
@@ -2564,12 +2673,20 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
     std::memcpy(vc.cpu, s.vsc.data(), sizeof(s.vsc));
     Alloc dc = Upload(sizeof(DrawConstants), 256);
     FillSurfaceConstants(s, size, c);
-    // points: host pixels per console pixel, also keeps them off the far edge pull out of screen passes
-    if (k.topo == uint32_t(Topology::Points)) c.surf[3] = TargetScale();
+    // The XDK half-pixel offset is in guest pixels. Each screen-space derivative
+    // spans one host pixel, with independent horizontal and vertical steps.
+    const Target& target = bound_rt_ ? *bound_rt_ : *bound_ds_;
+    c.raster[0] = target.ScaleX();
+    c.raster[1] = target.ScaleY();
+    if (!sh.prog || ReadsViewportOffset(s.vs->program)) {
+        c.raster[2] = -0.5f * c.raster[0];
+        c.raster[3] = -0.5f * c.raster[1];
+    }
+    if (k.topo == uint32_t(Topology::Points)) c.surf[3] = 1;
     FillFogConstants(s, sh.prog, c);
     FillCombinerConstants(s, c);
     if (ext_) ext_->Constants(reinterpret_cast<float(*)[4]>(vc.cpu), c.ext, bound_rt_, k.blend ? k.src : 1);
-    FillTextureConstants(s, sh, stages, c);
+    FillTextureConstants(s, stages, c);
     if (sh.fixed_transform) {
         FillTransformConstants(s, size, c);
         FillLightConstants(s, sh.fk, c);
@@ -2728,21 +2845,21 @@ void D3D12Backend::SetTextureViewsAndSamplers(const State& s, const Assembled& a
 }
 
 // viewport covers the target, the guest viewport is in the shader; scissor clips to it
-void D3D12Backend::SetViewportScissor(const State& s, uint32_t gw) {
+void D3D12Backend::SetViewportScissor(const State& s, GuestExtent size) {
     float W = float(bound_rt_ ? bound_rt_->w : bound_ds_->w);
     float H = float(bound_rt_ ? bound_rt_->h : bound_ds_->h);
     D3D12_VIEWPORT vp{0, 0, W, H, 0, 1};
     cl_->RSSetViewports(1, &vp);
-    float sc = W / gw;
-    LONG x0 = LONG(s.viewport.x * sc);
-    LONG y0 = LONG(s.viewport.y * sc);
-    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sc);
-    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sc);
+    const float sx = W / size.w, sy = H / size.h;
+    LONG x0 = LONG(s.viewport.x * sx);
+    LONG y0 = LONG(s.viewport.y * sy);
+    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sx);
+    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sy);
     if (s.scissor_count) {
-        x0 = std::max(x0, LONG(s.scissors[0] * sc));
-        y0 = std::max(y0, LONG(s.scissors[1] * sc));
-        x1 = std::min(x1, LONG(s.scissors[2] * sc));
-        y1 = std::min(y1, LONG(s.scissors[3] * sc));
+        x0 = std::max(x0, LONG(s.scissors[0] * sx));
+        y0 = std::max(y0, LONG(s.scissors[1] * sy));
+        x1 = std::min(x1, LONG(s.scissors[2] * sx));
+        y1 = std::min(y1, LONG(s.scissors[3] * sy));
     }
     D3D12_RECT rect{std::clamp<LONG>(x0, 0, LONG(W)), std::clamp<LONG>(y0, 0, LONG(H)),
                     std::clamp<LONG>(x1, 0, LONG(W)), std::clamp<LONG>(y1, 0, LONG(H))};
@@ -3040,7 +3157,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
 
     // texture views and samplers, viewport and scissor, blend factor and stencil reference
     SetTextureViewsAndSamplers(s, a, stages);
-    SetViewportScissor(s, size.w);
+    SetViewportScissor(s, size);
     SetBlendFactorStencilRef(s);
 
     // geometry, counted while the title runs a visibility test
@@ -3078,9 +3195,9 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
 
 // a guest rect scaled to the target and clamped to it
 D3D12_RECT ScaledRect(const Target& t, int x0, int y0, int x1, int y1) {
-    float sc = float(t.w) / t.gw;
-    return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sc), 0, t.h),
-            std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sc), 0, t.h)};
+    const float sx = t.ScaleX(), sy = t.ScaleY();
+    return {std::clamp<LONG>(LONG(x0 * sx), 0, t.w), std::clamp<LONG>(LONG(y0 * sy), 0, t.h),
+            std::clamp<LONG>(LONG(x1 * sx), 0, t.w), std::clamp<LONG>(LONG(y1 * sy), 0, t.h)};
 }
 
 // rs: the rects buffer, reused across targets
@@ -3215,8 +3332,8 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
     RasterTarget(dst_t);
     D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), dst_t.view, rtv_inc_);
     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
-    float src_scale = float(src_t.w) / src_t.gw;
-    float dst_scale = float(dst_t.w) / dst_t.gw;
+    const float ratio = std::max(src_t.ScaleX() / dst_t.ScaleX(), src_t.ScaleY() / dst_t.ScaleY());
+    const float sx = dst_t.ScaleX(), sy = dst_t.ScaleY();
     bool listed = l.count && l.src_rects;
     uint32_t n = listed ? l.count : 1;
     for (uint32_t i = 0; i < n; i++) {
@@ -3225,7 +3342,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
         DrawnRect r{.x0 = 0, .y0 = 0, .x1 = whole_w, .y1 = whole_h};
         if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
         if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
-        D3D12_VIEWPORT vp{r.dx * dst_scale, r.dy * dst_scale, (r.x1 - r.x0) * dst_scale, (r.y1 - r.y0) * dst_scale,
+        D3D12_VIEWPORT vp{r.dx * sx, r.dy * sy, (r.x1 - r.x0) * sx, (r.y1 - r.y0) * sy,
                           0, 1};
         LONG right = std::min(LONG(vp.TopLeftX + vp.Width), LONG(dst_t.w));
         LONG bottom = std::min(LONG(vp.TopLeftY + vp.Height), LONG(dst_t.h));
@@ -3234,7 +3351,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
         cl_->RSSetViewports(1, &vp);
         cl_->RSSetScissorRects(1, &scissor);
         float uv[4] = {r.x0 / src_t.gw, r.y0 / src_t.gh, (r.x1 - r.x0) / src_t.gw, (r.y1 - r.y0) / src_t.gh};
-        uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - kTapsSlack));
+        uint32_t taps = uint32_t(std::ceil(std::max(ratio, 1.0f) - kTapsSlack));
         float mul = 1 / dst_t.range;
         BlitOptions o{.alpha = true, .taps = taps, .mul = mul, .rtv = dst_t.fmt, .samples = dst_t.samples};
         Blit(src_res, src_t.fmt, uv, o);
@@ -3250,7 +3367,7 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
     Transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_COPY_DEST);
     D3D12_TEXTURE_COPY_LOCATION dl{dst_t.res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     D3D12_TEXTURE_COPY_LOCATION sl{src_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-    float dst_scale = float(dst_t.w) / dst_t.gw;
+    const float sx = dst_t.ScaleX(), sy = dst_t.ScaleY();
     bool listed = l.count && l.src_rects;
     uint32_t n = listed ? l.count : 1;
     for (uint32_t i = 0; i < n; i++) {
@@ -3259,16 +3376,16 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
         uint32_t dy = 0;
         if (listed) {
             GuestRect r = ReadGuestRect(l.src_rects, i);
-            b.left = ScaleUnsigned(r.left, dst_scale);
-            b.top = ScaleUnsigned(r.top, dst_scale);
-            b.right = std::min(ScaleUnsigned(r.right, dst_scale), src_t.w);
-            b.bottom = std::min(ScaleUnsigned(r.bottom, dst_scale), src_t.h);
+            b.left = ScaleUnsigned(r.left, sx);
+            b.top = ScaleUnsigned(r.top, sy);
+            b.right = std::min(ScaleUnsigned(r.right, sx), src_t.w);
+            b.bottom = std::min(ScaleUnsigned(r.bottom, sy), src_t.h);
             dx = b.left;
             dy = b.top;
             if (l.dst_points) {
                 GuestPoint p = ReadGuestPoint(l.dst_points, i);
-                dx = ScaleUnsigned(p.x, dst_scale);
-                dy = ScaleUnsigned(p.y, dst_scale);
+                dx = ScaleUnsigned(p.x, sx);
+                dy = ScaleUnsigned(p.y, sy);
             }
         }
         if (b.right <= b.left || b.bottom <= b.top || dx >= dst_t.w || dy >= dst_t.h) continue;
@@ -3302,8 +3419,9 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count, 
     Target* dst_t = EnsureTarget(dst, false);
     if (!dst_t || src_t == dst_t) return;
     CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points};
-    if (dst_t->ms || src_t->fmt != dst_t->fmt) {
-        // formats differ: drawn across
+    if (dst_t->ms || src_t->fmt != dst_t->fmt || src_t->ScaleX() != dst_t->ScaleX() ||
+        src_t->ScaleY() != dst_t->ScaleY()) {
+        // Raw copies cannot resample between the scene and an offscreen surface.
         CopyByDraw(*src_t, src_t->res.Get(), src_t->state, *dst_t, l);
         return;
     }
@@ -3327,8 +3445,15 @@ void D3D12Backend::ResizeSwap() {
         if (f.fence) WaitFence(f.fence);
     }
     for (auto& b : bb_) b.Reset();
-    swap_->ResizeBuffers(kFrames, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
-    CreateBackBufferViews();
+    HRESULT hr = swap_->ResizeBuffers(kFrames, w, h, DXGI_FORMAT_B8G8R8A8_UNORM,
+                                      tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
+    if (FAILED(hr)) CheckPresent(dev_.Get(), hr);
+    if (!CreateBackBufferViews()) {
+        logx::Flush();
+        TellNoRenderer();
+        std::_Exit(3);
+    }
+    if (FAILED(hr)) return;
     bb_w_ = w;
     bb_h_ = h;
 }
@@ -3747,8 +3872,8 @@ Target* D3D12Backend::Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask,
     const app::Settings& set = app::Get();
     // the output at the console picture's full scale on this output; the render is its mode's share of it
     float full = float(app::Output().height) / float(guest_h_);
-    uint32_t ow = std::max<uint32_t>(1, uint32_t(std::lround(color.gw * full)));
-    uint32_t oh = std::max<uint32_t>(1, uint32_t(std::lround(color.gh * full)));
+    const auto [ow, oh] = RasterDimensions(color.gw, color.gh, full,
+                                            wide_frame_ && color.gw == guest_w_ && color.gh == guest_h_);
     char key[160];
     snprintf(key, sizeof(key), "%s %s %ux%u %ux%u", set.upscaler.c_str(), set.upscaler_mode.c_str(), color.w, color.h, ow, oh);
     if (up_key_ != key) {
@@ -3909,7 +4034,9 @@ void D3D12Backend::ApplySettings() {
     float want = app::RenderScale(guest_h_);
     bool remake = ext_ && ext_->Settings();
     unsigned samples = RequestedSamples();
-    if (std::fabs(want - scale_) > 1e-4f || remake || samples != samples_) {
+    const bool wide = WideFrame();
+    if (std::fabs(want - scale_) > 1e-4f || wide != wide_frame_ || remake || samples != samples_) {
+        wide_frame_ = wide;
         samples_ = samples;
         LOGR("AA: %s, %u raster samples", app::video::AaName(app::Get()).c_str(), samples_);
         Flush();

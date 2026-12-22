@@ -37,6 +37,33 @@ on_true = 0x4FEDA
 at = 0x13F1E3
 call = "FifaSceneCamera"
 
+# the stadium's and the people's load queues: the read callbacks (sub_000EA740, sub_000EA6E0, on the file thread) take an
+# element off the "reading" list and only then put it on the "ready" one, and the wait for both to be empty (sub_000E1960)
+# could look in between, see two empty lists and leave the scene without its stadium (reports 1675, 1516/1517/1521 and
+# 550/551, src/game/hooks.cpp)
+[[hook]]
+at = 0xEA740
+call = "FifaMoveBegin"
+[[hook]]
+at = 0xEA779
+call = "FifaMoveBetween"
+[[hook]]
+at = 0xEA792
+call = "FifaMoveEnd"
+[[hook]]
+at = 0xEA6E0
+call = "FifaMoveBegin"
+[[hook]]
+at = 0xEA719
+call = "FifaMoveBetween"
+[[hook]]
+at = 0xEA732
+call = "FifaMoveEnd"
+[[hook]]
+at = 0xE19CD
+call = "FifaStillLoading"
+on_true = 0xE1970
+
 # functions the host replaces or calls by name, 0 where the image has none
 [symbols]
 _CIacos                                              = 0x2701CC

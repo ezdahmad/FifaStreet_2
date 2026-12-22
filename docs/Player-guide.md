@@ -8,7 +8,9 @@ The Windows ZIP includes a RecompLauncher manifest. When launched through Recomp
 
 ## Display & Graphics
 
-Fresh installs use borderless mode at your desktop resolution and 100% render scale. Width and height of zero select the desktop automatically.
+Fresh installs use borderless mode at your desktop resolution and 100% render scale. Width and height of zero select the desktop automatically. Borderless mode fits an oversized resolution to your current monitor without changing the saved resolution or aspect ratio. Render scale still applies.
+
+Widescreen mode renders at 16:9 internally. With upscaling off, a 4K display uses 3840 x 2160 at 100% and 5760 x 3240 at 150%. This adds a third more pixels than the previous widescreen renderer at the same scale. If performance drops, try 100% before increasing MSAA. The 4:3 layout and existing texture packs still work.
 
 Open **Options** > **Options** > **Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Select **Apply & Save** with **A** or **Enter** to preview your changes. Press the same button again within 15 seconds to save. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
 

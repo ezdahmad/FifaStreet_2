@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <map>
 #include <thread>
 #include <unordered_map>
@@ -264,7 +265,12 @@ void SetFrameBuffers(const char* caller, uint32_t pp) {
     }
     if (!g_backend) {
         g_backend = gpu::CreateBackend();
-        if (!g_backend->Init(w, h)) LOGE("d3d: renderer init failed");
+        if (!g_backend->Init(w, h)) {
+            // the player was told; nothing can be drawn, and going on only crashed on the missing device (report 1676)
+            LOGE("d3d: renderer init failed, closing");
+            logx::Flush();
+            std::_Exit(3);
+        }
         if (kRenderThread) g_backend = gpu::CreateThreadedBackend(std::move(g_backend));
     }
     g_state.viewport = {0, 0, w, h, 0.0f, 1.0f};

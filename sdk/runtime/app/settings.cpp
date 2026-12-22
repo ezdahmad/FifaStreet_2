@@ -179,8 +179,19 @@ Mode Desktop() {
 
 Mode Output() {
     const Settings& s = Get();
-    if (s.width && s.height) return {s.width, s.height};
-    return Desktop();
+    if (!s.width || !s.height) return Desktop();
+    if (s.display_mode != DisplayMode::Borderless) return {s.width, s.height};
+
+    // Fit the saved mode to the current monitor before applying intentional render scaling.
+    // Reuse Desktop() so monitor changes and resolution changes on the same screen both work.
+    const Mode desktop = Desktop();
+    if (!desktop.width || !desktop.height || (s.width <= desktop.width && s.height <= desktop.height))
+        return {s.width, s.height};
+    const double fit = std::min(double(desktop.width) / s.width, double(desktop.height) / s.height);
+    Mode result{std::max(1u, uint32_t(s.width * fit + 0.5)), std::max(1u, uint32_t(s.height * fit + 0.5))};
+    LOG_FIRST(1, "display: borderless %ux%u adjusted to %ux%u for %ux%u desktop",
+              s.width, s.height, result.width, result.height, desktop.width, desktop.height);
+    return result;
 }
 
 bool Widescreen() {
@@ -198,13 +209,14 @@ bool Widescreen() {
 }
 
 float RenderScale(uint32_t guest_height) {
-    float h = Output().height * (Get().render_percent / 100.0f);
+    const auto height = Output().height;
+    float h = height * (Get().render_percent / 100.0f);
     // with temporal anti-aliasing the mode sets the render size: the output's times its ratio
     const std::string& up = Get().upscaler;
     if (!up.empty() && up != "off") {
         const std::string& m = Get().upscaler_mode;
         float ratio = m == "quality" ? 1 / 1.5f : m == "balanced" ? 1 / 1.7f : m == "performance" ? 0.5f : 1.0f;
-        h = Output().height * ratio;
+        h = height * ratio;
     }
     return guest_height ? std::max(h / guest_height, 0.1f) : 1.0f;
 }

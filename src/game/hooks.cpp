@@ -7,6 +7,12 @@
 //     __imp__sub_00012345(ctx, base);  // the original
 // }
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
 #include <atomic>
 #include <cstdlib>
 #include <initializer_list>
@@ -191,5 +197,40 @@ bool FifaCpfaMissing(X86Context& ctx, uint8_t* base) {
     if (!told.exchange(true))
         LOGR("Player %08X has no appearance block (+0x62C null, +0x5AC %u): scale skipped, reports 550/551", player,
              X86_MEM32(player + 0x5ACu));
+    return true;
+}
+
+// The scene's constructor queues the stadium's load ([0x33CC10], sub_000EA950) and waits in sub_000E1960 until the queue's
+// two lists, "reading" at +4 and "ready" at +0x3C, are both empty. The callback of a finished read (sub_000EA740; the same
+// code for [0x33CC0C] in sub_000EA6E0) runs on the file thread: it takes the element off the first list, then puts it on
+// the second. Between the two both are empty, and a wait that looked right then went on with the load still to be done:
+// every field the stadium fills stayed null ([scene+0x624], [scene+0x62C]...), and the first reader crashed (reports 1675,
+// 1516/1517/1521, 550/551). The console's single core all but hid it. The moves under way are counted, and the wait only
+// ends with none, looking at the lists once more after that (a move that ended since has its element on the second).
+// FS2_TEST_QUEUE_GAP=<ms>, for the bench, holds the element between the lists.
+namespace {
+std::atomic<int> g_moving{0};
+}
+
+void FifaMoveBegin(X86Context&, uint8_t*) { g_moving.fetch_add(1); }
+
+void FifaMoveBetween(X86Context& ctx, uint8_t*) {
+#ifdef FS2_STABILITY_TESTS
+    static const int gap = std::getenv("FS2_TEST_QUEUE_GAP") ? std::atoi(std::getenv("FS2_TEST_QUEUE_GAP")) : 0;
+    if (gap <= 0 || gap > 1000) return;
+    LOGR("FS2_TEST_QUEUE_GAP: element %08X held %d ms between the lists, thread %lu", ctx.eax, gap, GetCurrentThreadId());
+    Sleep(gap);
+#endif
+}
+
+void FifaMoveEnd(X86Context&, uint8_t*) { g_moving.fetch_sub(1); }
+
+// at the wait's way out, ebx the first list and edi the second; true goes back to its first check
+bool FifaStillLoading(X86Context& ctx, uint8_t* base) {
+    bool moving = g_moving.load() != 0;
+    bool waits = moving || X86_MEM32(ctx.ebx) || X86_MEM32(ctx.edi);
+    if (!waits) return false;
+    LOG_FIRST(4, "Load queue %08X still transferring assets, waiting", ctx.ebx - 4);
+    if (moving) Sleep(0);
     return true;
 }

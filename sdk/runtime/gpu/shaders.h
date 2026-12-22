@@ -18,7 +18,7 @@ struct TexInfo {
 };
 enum : uint8_t {
     kTexWide = 4,    // an upscaled target shrunk by the pass: each tap averaged over console texels
-    kTexTarget = 8,  // a render target, read where the console's pixel offset puts it (DrawConstants::rtshift)
+    kTexTarget = 8,  // a render target, read where the console's pixel offset puts it (DrawConstants::raster)
 };
 
 struct PixelKey {
@@ -102,7 +102,7 @@ struct DrawConstants {
     float mat[5][4];     // material diffuse, ambient, specular, emissive, power
     float amb[4];        // D3DRS_AMBIENT
     float lt[8][7][4];   // per light: diffuse, specular, ambient, position range, direction falloff, attenuation, cos theta/2 phi/2
-    float rtshift[4];    // per kTexTarget stage: host pixels its reads move along x and y, negative up and left
+    float raster[4];     // host pixels per guest pixel (xy), target read offset in host pixels (zw)
     float jit[4];        // temporal anti-aliasing: jitter in clip units (x, y), 1 when writing motion (z), reactive (w)
 };
 

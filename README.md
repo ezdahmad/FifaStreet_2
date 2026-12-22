@@ -12,7 +12,7 @@ Windows 10/11 x64 | Maintained by [Mark Ezdahmad](https://github.com/ezdahmad)
 
 ## Play
 
-1. Extract the [Windows game ZIP](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.2.0/FifaStreet2-Remade-2.2.0-win64.zip).
+1. Download the Windows game ZIP ending in `-win64.zip` from the [latest release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) and extract it.
 2. Open **FIFAStreet2.exe** and select your **FIFA Street 2 USA Xbox ISO**.
 
 Easy Setup remembers your ISO and starts the game automatically after the first build. Keep the ISO in place. If you already have it in `assets`, the game finds it automatically.
@@ -27,6 +27,7 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 
 | Feature | What you get |
 | --- | --- |
+| Stability | Match startup waits for stadium and player assets. Graphics failures show troubleshooting steps. Oversized borderless resolutions fit the desktop. |
 | Text | Built-in 4x fonts for menus, overlays and the HUD, including widescreen layouts |
 | Motion | 60 FPS gameplay with optional interpolation to 120 FPS, a clearer player indicator and less shadow flicker |
 | Display | Borderless at desktop resolution by default, plus windowed and fullscreen modes |
@@ -50,6 +51,8 @@ The mod aligns the shadows behind the copyright and maintainer credit on the tit
 The 2.2.0 mod adds space between the Skill Bills and Player labels and their numbers in the career menus. It also keeps the large player portraits inside their frames and moves the bottom bar clear of the lineup and player stats in Starting Four. The game ZIP already includes 4x text. Textures for 3D models are planned.
 
 ## Display & Graphics
+
+The 2.3.0 source build renders widescreen gameplay at 16:9 internally. At 4K and 100% render scale, the game draws 3840 x 2160 pixels. The existing HD Texture Mod works without changes.
 
 Press **F11** or open **Options > Options > Display & Graphics**. Use the arrow keys or D-pad to change resolution, render scale, texture filtering, VSync, VRR and frame interpolation. Compatible systems can also use DLSS, FSR or XeSS.
 
@@ -91,7 +94,7 @@ The **HD Texture Mod** includes both opening videos in 16:9. The game keeps its 
 
 ## How to update
 
-**Upgrading to 2.2.0?** Download the new Windows ZIP for anti-aliasing. If you use the HD Texture Mod, download its 2.2.0 ZIP too. After migrating your files, copy the updated `HD Texture Mod` folder into `mods` and replace the old files.
+**Upgrading from 2.2.x?** Once 2.3.0 is available, download only the Windows game ZIP. Keep HD Texture Mod 2.2.0. The game rebuilds its local files on first launch.
 
 Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, **SaveBackups**, **settings.toml**, **mods** and **assets** from your old folder if present. Open **FIFAStreet2.exe** and check your saves before removing the backup.
 

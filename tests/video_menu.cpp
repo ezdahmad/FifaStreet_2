@@ -6,6 +6,7 @@
 #include <fstream>
 #include "app/app.h"
 #include "core/log.h"
+#include "gpu/raster_size.h"
 #include "gpu/video_menu.inc"
 #undef NDEBUG
 #include <cassert>
@@ -18,8 +19,35 @@ void ApplyDisplay(){}
 std::recursive_mutex& UiLock(){static std::recursive_mutex m;return m;}
 }
 int main(){
+    auto checkSize = [](gpu::RasterSize size, unsigned w, unsigned h) {
+        assert(size.w == w && size.h == h);
+    };
+    checkSize(gpu::RasterDimensions(640, 480, 4.5f, true), 3840, 2160);
+    checkSize(gpu::RasterDimensions(640, 480, 5.625f, true), 4800, 2700);
+    checkSize(gpu::RasterDimensions(640, 480, 6.75f, true), 5760, 3240);
+    checkSize(gpu::RasterDimensions(640, 480, 1.5f, false), 960, 720);
+    checkSize(gpu::RasterDimensions(640, 480, 1.5f, true), 1280, 720);
+    checkSize(gpu::RasterDimensions(256, 256, 1.5f, false), 384, 384);
     using namespace app;
     using namespace app::video;
+    // An oversized setting from another display must not overwrite the saved mode.
+    auto desktop=Desktop();
+    assert(desktop.width && desktop.height);
+    Get().width=desktop.width*2;
+    Get().height=desktop.height*2;
+    assert(Output().width==desktop.width && Output().height==desktop.height);
+    Get().render_percent=150;
+    assert(RenderScale(desktop.height)==1.5f);
+    Get().display_mode=DisplayMode::Windowed;
+    assert(Output().width==desktop.width*2);
+    Get().display_mode=DisplayMode::Fullscreen;
+    assert(Output().height==desktop.height*2);
+    Get().display_mode=DisplayMode::Borderless;
+    Get().height=desktop.height;
+    assert(Output().width==desktop.width && Output().height==(desktop.height+1)/2);
+    Get().width=640; Get().height=480;
+    assert(Output().width==640 && Output().height==480);
+    Get()={};
     auto dir=ExeDir();
     if(!std::filesystem::create_directory(dir))return 2;
     auto file=dir/kGame.settings;

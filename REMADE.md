@@ -31,6 +31,16 @@ Compile tests/memory.cpp, tests/identity.cpp and tests/maintenance.cpp separatel
 - On startup, the mod report checks the active fe.viv and ig.viv sources against base_hash in the combined pack's prompts.json. It checks load order and warns if an index comes from another pack. This does not merge archives.
 - Test a changed save and a clean exit. Unchanged bytes should reuse the snapshot even when timestamps change. The maintenance test simulates a failed disk commit and checks that backup rotation is skipped. Link the test with advapi32.
 
+## Widescreen checks for 2.3.0
+
+With upscaling off, check the display log for 3840 x 2160 at 4K and 5760 x 3240 at 150%. Compare the menus, HUD and pitch with a second launch using `FS2_LEGACY_RASTER=1`. The fallback keeps the original narrower buffer. Switch between 960 x 720 and 1280 x 720 to check an aspect change at the same height.
+
+## Stability checks for 2.2.1
+
+The loading and graphics fixes adapt [upstream v1.0.20](https://github.com/otavix010/fifa-street-2-pc/releases/tag/v1.0.20). Regenerate the hook exports and import library after changing `config/game.toml`. Ship the matching configuration inside `compiler.zip`.
+
+For isolated developer builds, define `FS2_STABILITY_TESTS`. Set `FS2_TEST_QUEUE_GAP=40` to delay the file callbacks during match loading. Check that the game waits and enters the match. In separate runs, set `FS2_TEST_NO_DEVICE=1` or `FS2_TEST_GPU_LOST=1` to check startup and presentation error dialogs. The latter simulates a failed presentation without resetting the physical GPU.
+
 ## Graphics checks for 2.2.0
 
 Use F11 to preview anti-aliasing. Check the default MSAA 4x setting, the fallback to 2x or Off, and the saved setting after restart. Check SMAA 1x in a match and verify that enabling an upscaler disables separate anti-aliasing. The SMAA shader and lookup tables are in `sdk/runtime/gpu/smaa`.

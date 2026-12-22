@@ -55,7 +55,7 @@ const char* kCommonTail = R"(    float4 spread[4];
     float4 mat[5];
     float4 amb;
     float4 lt[56];
-    float4 rtshift;
+    float4 raster;
     float4 jit;
 };
 cbuffer VP : register(b2) { float4 cp[192]; float4x4 pwvp; };
@@ -403,8 +403,7 @@ std::string TexUv(const TexInfo& t, int i, const std::string& uv) {
     if (t.rect) n += F(" / texsize[%d].xy", i);
     n += F(" + texsize[%d].zw", i);
     if (!(t.flags & kTexTarget)) return n;
-    std::string step = "ddx(" + n + ") + ddy(" + n + ")";
-    return n + F(" + rtshift[%d] * (", i) + step + ")";
+    return n + " + raster.z * ddx(" + n + ") + raster.w * ddy(" + n + ")";
 }
 
 // texture shader stage i, per its mode
@@ -1025,8 +1024,8 @@ std::string PointHlsl() {
 [maxvertexcount(4)]
 void main(point VOut v[1], inout TriangleStream<VOut> strip) {
     float2 half_pixel = v[0].pos.w / surf.xy;  // in clip units, the target spans 2 across surf.xy pixels
-    // a target is read half a host pixel back (surf.w host pixels per console pixel): left and top reach that far
-    float2 back = (0.5 - 1e-3) * 2 * half_pixel / surf.w;
+    // a target is read half a host pixel back (raster.xy host pixels per console pixel): left and top reach that far
+    float2 back = (0.5 - 1e-3) * 2 * half_pixel / raster.xy;
     for (int i = 0; i < 4; i++) {
         VOut o = v[0];
         o.pos.x += (i & 1) ? half_pixel.x : -half_pixel.x - back.x;
