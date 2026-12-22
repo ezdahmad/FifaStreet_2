@@ -4,7 +4,7 @@
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
-**New in the [2.3.0 source build](REMADE.md)** — True 16:9 internal rendering, more reliable match loading and better handling of display issues. The [latest Windows download](https://github.com/ezdahmad/FifaStreet_2/releases/latest) is still 2.2.0.
+**[Download 2.3.0 for Windows](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.3.0/FifaStreet2-Remade-2.3.0-win64.zip)** for true 16:9 internal rendering, more reliable match loading and better handling of display issues.
 
 [Download the game](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [HD Texture Mod](#hd-texture-mod) | [Update](#how-to-update) | [Graphics](#display--graphics) | [Keyboard controls](#keyboard-controls) | [Mods](#mods) | [Roadmap](#roadmap)
 
@@ -96,7 +96,7 @@ The **HD Texture Mod** includes both opening videos in 16:9. The game keeps its 
 
 ## How to update
 
-**Upgrading from 2.2.x?** Once 2.3.0 is available, download only the Windows game ZIP. Keep HD Texture Mod 2.2.0. The game rebuilds its local files on first launch.
+**Upgrading from 2.2.x?** Download only the Windows game ZIP. Keep HD Texture Mod 2.2.0. The game rebuilds its local files on first launch.
 
 Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, **SaveBackups**, **settings.toml**, **mods** and **assets** from your old folder if present. Open **FIFAStreet2.exe** and check your saves before removing the backup.
 
