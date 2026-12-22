@@ -72,11 +72,10 @@ public:
             error = "DLSS is not available on this GPU";
             return false;
         }
-        NVSDK_NGX_PerfQuality_Value q = mode == "quality" ? NVSDK_NGX_PerfQuality_Value_MaxQuality
-                                        : mode == "balanced" ? NVSDK_NGX_PerfQuality_Value_Balanced
+        NVSDK_NGX_PerfQuality_Value q = mode == "balanced" ? NVSDK_NGX_PerfQuality_Value_Balanced
                                         : mode == "performance" ? NVSDK_NGX_PerfQuality_Value_MaxPerf
                                         : mode == "ultra" ? NVSDK_NGX_PerfQuality_Value_UltraPerformance
-                                                          : NVSDK_NGX_PerfQuality_Value_DLAA;
+                                                          : NVSDK_NGX_PerfQuality_Value_MaxQuality;
         NVSDK_NGX_DLSS_Create_Params cp{};
         cp.Feature.InWidth = rw;
         cp.Feature.InHeight = rh;

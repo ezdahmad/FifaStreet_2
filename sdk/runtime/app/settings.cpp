@@ -53,8 +53,15 @@ void Load() {
     s.interp = t["frame_interpolation"].value_or(s.interp);
     s.language = t["language"].value_or(s.language);
     s.volume = std::min<uint32_t>(t["volume"].value_or(s.volume), 100);
+    s.anti_aliasing = t["anti_aliasing"].value_or(s.anti_aliasing);
     s.upscaler = t["upscaler"].value_or(s.upscaler);
     s.upscaler_mode = t["upscaler_mode"].value_or(s.upscaler_mode);
+    // Older builds stored DLAA as native DLSS. Keep native resolution without temporal AA.
+    if (s.upscaler == "dlss" && s.upscaler_mode != "quality" && s.upscaler_mode != "balanced" &&
+        s.upscaler_mode != "performance") {
+        s.upscaler = "off";
+        s.upscaler_mode = "native";
+    }
     s.upscaler_sharpness = std::min<uint32_t>(t["upscaler_sharpness"].value_or(s.upscaler_sharpness), 100);
     s.deadzone = std::min<uint32_t>(t["deadzone"].value_or(s.deadzone), 90);
     s.game_path = t["game_path"].value_or(s.game_path);
@@ -97,6 +104,7 @@ toml::table Table() {
                   {"frame_interpolation", s.interp},
                   {"language", int64_t(s.language)},
                   {"volume", int64_t(s.volume)},
+                  {"anti_aliasing", s.anti_aliasing},
                   {"upscaler", s.upscaler},
                   {"upscaler_mode", s.upscaler_mode},
                   {"upscaler_sharpness", int64_t(s.upscaler_sharpness)},
@@ -146,7 +154,7 @@ bool SaveGamePath() { return SaveKeys({"game_path"}); }
 
 bool SaveVideo() {
     return SaveKeys({"display_mode","width","height","render_percent","fps_cap","vsync","vrr",
-                     "anisotropic_filtering","frame_interpolation","upscaler","upscaler_mode","upscaler_sharpness"});
+                     "anisotropic_filtering","frame_interpolation","anti_aliasing","upscaler","upscaler_mode","upscaler_sharpness"});
 }
 
 void LogSettings() {

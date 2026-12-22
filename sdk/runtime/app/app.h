@@ -30,8 +30,9 @@ struct Settings {
     bool interp = false;             // frame interpolation: a frame drawn halfway between each two of the game's
     uint32_t language = 1;           // Xbox XC_LANGUAGE defaults to English.
     uint32_t volume = 100;           // master volume, percent
+    std::string anti_aliasing = "msaa4"; // off, smaa, msaa2, msaa4, msaa8.
     std::string upscaler = "off";    // temporal anti-aliasing: off, dlss, fsr, xess
-    std::string upscaler_mode = "native";  // native (DLAA / native AA), quality, balanced, performance
+    std::string upscaler_mode = "native";  // native (FSR / XeSS), quality, balanced, performance
     uint32_t upscaler_sharpness = 30;      // percent
     uint32_t deadzone = 0;           // sticks, percent of full tilt read as centred
     std::string game_path;           // the game's folder or disc image; empty: assets beside the exe or above it

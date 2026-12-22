@@ -44,6 +44,7 @@ using Microsoft::WRL::ComPtr;
 
 #include "video_menu.inc"
 #include "movie_stream.inc"
+#include "smaa_shader.inc"
 namespace gpu {
 
 namespace {
@@ -361,6 +362,7 @@ struct PsoKey {
     int32_t zbias;
     float zslope;
     uint32_t rtfmt;
+    uint32_t samples;
     uint32_t mv;  // motion and reactive targets bound beside the colour
 };
 
@@ -371,6 +373,7 @@ struct BlitOptions {
     uint32_t taps = 1;        // n x n box filter per pixel
     float mul = 1;            // colour scale
     DXGI_FORMAT rtv = kBgra;  // the target's format
+    uint32_t samples = 1;
     bool over = false;        // premultiplied over the target, which keeps its alpha
 };
 
@@ -617,7 +620,12 @@ private:
     void DrawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_ADDRESS cb, uint32_t srv_slot,
                         std::optional<uint32_t> sampler_slot = {});
     ID3D12Resource* Feedback(Target& t) override;
+    unsigned samples_ = 1;
+    unsigned RequestedSamples() const;
+    void RasterTarget(Target& t);
+    void ResolveSamples(Target& t);
     void Resolve(Target& t) {
+        ResolveSamples(t);
         if (t.range != 1 && ext_) ext_->Resolve(*this, t);
     }
     // Pass, then its step
@@ -627,7 +635,7 @@ private:
     ID3D12PipelineState* EnsurePassPipeline(const char* hlsl, const char* entry, DXGI_FORMAT rtv, float blend);
     // Draw, in call order, each callee right after its caller
     bool DepthCopy(const State& s);
-    ID3D12PipelineState* EnsureDepthCopyPipeline();
+    ID3D12PipelineState* EnsureDepthCopyPipeline(UINT samples, bool resolve);
     void DrawDepthCopy(Target& src, Target& dst, ID3D12PipelineState* pso);
     bool AssembleDraw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices,
                       Assembled& a);
@@ -678,7 +686,7 @@ private:
     // shaders by source hash: Compile returns the bytecode and sets hash
     ID3DBlob* Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash);
     // Blit's pipeline
-    ID3D12PipelineState* EnsureBlitPipeline(DXGI_FORMAT rtv, bool over = false);
+    ID3D12PipelineState* EnsureBlitPipeline(DXGI_FORMAT rtv, bool over, UINT samples);
     D3D12_GRAPHICS_PIPELINE_STATE_DESC FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rtv) const;
     // Init, in order, each callee right after its caller
     bool CreateDevice();
@@ -910,6 +918,9 @@ private:
         DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
         uint32_t w = 0, h = 0;
     };
+    Aux edges_, weights_, blended_;
+    ComPtr<ID3D12Resource> area_, search_;
+    bool ApplySmaa(Target& t);
     bool UpActive() const;
     bool IsMain(const Target* t) const { return t && !t->depth && presented_.count(t->data); }
     bool EnsureAux(Aux& a, DXGI_FORMAT fmt, uint32_t w, uint32_t h, bool rtv, bool uav);
@@ -1098,6 +1109,20 @@ void D3D12Backend::CreateGammaLut() {
 void D3D12Backend::LoadSettings() {
     scale_ = app::RenderScale(guest_h_);
     ext_ = g_extension.get();
+    app::video::sampleMask = 0;
+    for (UINT count : {2u, 4u, 8u}) {
+        auto supports = [&](DXGI_FORMAT format) {
+            D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS q{};
+            q.Format = format;
+            q.SampleCount = count;
+            return SUCCEEDED(dev_->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &q, sizeof(q))) &&
+                   q.NumQualityLevels > 0;
+        };
+        if (!ext_ && supports(kBgra) && supports(DXGI_FORMAT_D24_UNORM_S8_UINT))
+            app::video::sampleMask |= count;
+    }
+    samples_ = RequestedSamples();
+    LOGR("AA: %s, MSAA support mask %u", app::video::AaName(app::Get()).c_str(), app::video::sampleMask);
     if (ext_) {
         ext_->Settings();
         ext_->Reset(*this);
@@ -1206,6 +1231,8 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator 
     if (bound_rt_ == &it->second || bound_ds_ == &it->second) bound_rt_ = bound_ds_ = nullptr;
     (it->second.depth ? free_dsv_ : free_rtv_).push_back(it->second.view);
     CurrentFrame().garbage.push_back(it->second.res);
+    if (it->second.ms) CurrentFrame().garbage.push_back(it->second.ms);
+    if (it->second.resolve_view != ~0u) free_dsv_.push_back(it->second.resolve_view);
     if (it->second.fb) CurrentFrame().garbage.push_back(it->second.fb);
     if (main_ds_ == &it->second) main_ds_ = nullptr;
     targets_.erase(it);
@@ -1232,14 +1259,30 @@ bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
         cv.Format = td.Format;
         t.state = D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
-    return SUCCEEDED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, t.state, &cv,
+    // Match full-size color and depth surfaces. Small shadow maps and post effects stay single-sampled.
+    if (samples_ > 1 && t.gw == guest_w_ && t.gh == guest_h_) {
+        td.SampleDesc.Count = samples_;
+        t.ms_state = t.state;
+        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, t.ms_state, &cv,
+                                                  IID_PPV_ARGS(&t.ms)))) {
+            LOGE("AA: could not allocate %ux MSAA surface", samples_);
+            up_failed_ = true;
+            return false;
+        }
+        t.samples = samples_;
+        t.ms_dirty = true;
+        td.SampleDesc.Count = 1;
+    }
+    bool allocated = SUCCEEDED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, t.state, &cv,
                                                    IID_PPV_ARGS(&t.res)));
+    if (!allocated && samples_ > 1) up_failed_ = true;
+    return allocated;
 }
 
 // a view from the free pool, cleared; false when the pool is empty
 bool D3D12Backend::CreateTargetView(Target& t) {
     auto& pool = t.depth ? free_dsv_ : free_rtv_;
-    if (pool.empty()) return false;
+    if (pool.empty() || (t.depth && t.ms && pool.size() < 2)) return false;
     t.view = pool.back();
     pool.pop_back();
     if (t.depth) {
@@ -1247,11 +1290,18 @@ bool D3D12Backend::CreateTargetView(Target& t) {
         dv.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
         dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
         dev_->CreateDepthStencilView(t.res.Get(), &dv, Cpu(dsv_heap_.Get(), t.view, dsv_inc_));
+        if (t.ms) {
+            t.resolve_view = t.view;
+            t.view = pool.back();
+            pool.pop_back();
+            dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMS;
+            dev_->CreateDepthStencilView(t.ms.Get(), &dv, Cpu(dsv_heap_.Get(), t.view, dsv_inc_));
+        }
         float one = 1;
         cl_->ClearDepthStencilView(Cpu(dsv_heap_.Get(), t.view, dsv_inc_),
                                    D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, one, 0, 0, nullptr);
     } else {
-        dev_->CreateRenderTargetView(t.res.Get(), nullptr, Cpu(rtv_heap_.Get(), t.view, rtv_inc_));
+        dev_->CreateRenderTargetView(t.ms ? t.ms.Get() : t.res.Get(), nullptr, Cpu(rtv_heap_.Get(), t.view, rtv_inc_));
         float black[4] = {0, 0, 0, 0};
         cl_->ClearRenderTargetView(Cpu(rtv_heap_.Get(), t.view, rtv_inc_), black, 0, nullptr);
     }
@@ -1333,15 +1383,15 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
 bool D3D12Backend::BindTargets(const State& s) {
     Target* rt = EnsureTarget(s.rt, false);
     Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
-    if (rt && ds && (rt->w != ds->w || rt->h != ds->h)) ds = nullptr;
+    if (rt && ds && (rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples)) ds = nullptr;
     if (!rt && !ds) return false;
     if (rt) {
         if (LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
-        Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        RasterTarget(*rt);
         rt->drawn = true;
     }
     if (ds) {
-        Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        RasterTarget(*ds);
         ds->drawn = true;
     }
     // the back buffer under temporal anti-aliasing: motion and reactive targets of its size beside it, cleared once a
@@ -1378,12 +1428,16 @@ bool D3D12Backend::BindTargets(const State& s) {
 constexpr uint64_t kDepthCopyKey = ~0ull;  // DepthCopy's pipeline in blit_psos_
 
 // DepthCopy's pipeline, kept in blit_psos_: writes depth only, always passing; null when it can't be made
-ID3D12PipelineState* D3D12Backend::EnsureDepthCopyPipeline() {
-    auto& pso = blit_psos_[kDepthCopyKey];
+ID3D12PipelineState* D3D12Backend::EnsureDepthCopyPipeline(UINT samples, bool resolve) {
+    auto& pso = blit_psos_[kDepthCopyKey - 2 * samples - resolve];
     if (pso) return pso.Get();
     uint64_t h;
     ID3DBlob* vs = Compile(kDepthHlsl, "vs", "vs_5_0", h);
-    ID3DBlob* ps = Compile(kDepthHlsl, "psmain", "ps_5_0", h);
+    static const char* resolveDepth = R"(
+        Texture2DMS<float> depth : register(t0);
+        float psmain(float4 p : SV_Position) : SV_Depth { return depth.Load(int2(p.xy), 0); }
+    )";
+    ID3DBlob* ps = Compile(resolve ? resolveDepth : kDepthHlsl, "psmain", "ps_5_0", h);
     if (!vs || !ps) return nullptr;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
     p.pRootSignature = root_.Get();
@@ -1398,7 +1452,7 @@ ID3D12PipelineState* D3D12Backend::EnsureDepthCopyPipeline() {
     p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     p.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    p.SampleDesc.Count = 1;
+    p.SampleDesc.Count = samples;
     if (FAILED(dev_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&pso)))) return nullptr;
     return pso.Get();
 }
@@ -1407,7 +1461,7 @@ ID3D12PipelineState* D3D12Backend::EnsureDepthCopyPipeline() {
 void D3D12Backend::DrawDepthCopy(Target& src, Target& dst, ID3D12PipelineState* pso) {
     if (cap_) fprintf(cap_, "%04u depth copy %08X to %08X\n", cap_i_++, src.data, dst.data);
     Transition(src.res.Get(), src.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    Transition(dst.res.Get(), dst.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    RasterTarget(dst);
     D3D12_CPU_DESCRIPTOR_HANDLE dh = Cpu(dsv_heap_.Get(), dst.view, dsv_inc_);
     cl_->OMSetRenderTargets(0, nullptr, FALSE, &dh);
     SetFullViewport(dst.w, dst.h);
@@ -1439,7 +1493,8 @@ bool D3D12Backend::DepthCopy(const State& s) {
     if (di == targets_.end() || si == targets_.end() || di == si) return false;
     Target& dst = di->second;
     Target& src = si->second;
-    ID3D12PipelineState* pso = EnsureDepthCopyPipeline();
+    ResolveSamples(src);
+    ID3D12PipelineState* pso = EnsureDepthCopyPipeline(dst.samples, false);
     if (!pso) return false;
     DrawDepthCopy(src, dst, pso);
     return true;
@@ -1503,11 +1558,11 @@ void D3D12Backend::UploadTarget(Target& t, const Surface& s) {
     }
     ComPtr<ID3D12Resource> tex = CreatePixelTexture(px, pitch, d.width, d.height);
     if (!tex) return;
-    Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    RasterTarget(t);
     SetBlitTarget(Cpu(rtv_heap_.Get(), t.view, rtv_inc_), t.w, t.h);
     float uv[4] = {0, 0, 1, 1};
     float mul = 1 / t.range;
-    Blit(tex.Get(), kBgra, uv, {.alpha = true, .mul = mul, .rtv = t.fmt, .over = over});
+    Blit(tex.Get(), kBgra, uv, {.alpha = true, .mul = mul, .rtv = t.fmt, .samples = t.samples, .over = over});
     CurrentFrame().garbage.push_back(tex);
     t.epoch = DirtyEpoch(t.data);
     t.sig = MemSig(t.data, t.bytes);
@@ -1571,7 +1626,13 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
     float c[8] = {uvrect[0], uvrect[1], uvrect[2], uvrect[3],
                   o.gamma ? 1.0f : 0.0f, o.alpha ? 1.0f : 0.0f, float(o.taps), o.mul};
     std::memcpy(cb.cpu, c, sizeof(c));
-    DrawFullScreen(EnsureBlitPipeline(o.rtv, o.over), cb.gpu, slot, si);
+    auto* pipeline = EnsureBlitPipeline(o.rtv, o.over, o.samples);
+    if (!pipeline) {
+        LOG_FIRST(1, "AA: could not create blit pipeline");
+        if (o.samples > 1) up_failed_ = true;
+        return;
+    }
+    DrawFullScreen(pipeline, cb.gpu, slot, si);
 }
 
 ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash) {
@@ -1616,13 +1677,14 @@ D3D12_GRAPHICS_PIPELINE_STATE_DESC D3D12Backend::FullScreenPipelineDesc(ID3DBlob
     return d;
 }
 
-ID3D12PipelineState* D3D12Backend::EnsureBlitPipeline(DXGI_FORMAT rtv, bool over) {
-    auto& pso = blit_psos_[uint64_t(rtv) | uint64_t(over) << 32];
+ID3D12PipelineState* D3D12Backend::EnsureBlitPipeline(DXGI_FORMAT rtv, bool over, UINT samples) {
+    auto& pso = blit_psos_[uint64_t(rtv) | uint64_t(over) << 32 | uint64_t(samples) << 40];
     if (pso) return pso.Get();
     uint64_t h;
     ID3DBlob* vs = Compile(kBlitHlsl, "vs", "vs_5_0", h);
     ID3DBlob* ps = Compile(kBlitHlsl, "psmain", "ps_5_0", h);
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d = FullScreenPipelineDesc(vs, ps, rtv);
+    d.SampleDesc.Count = samples;
     if (over) {
         auto& blend = d.BlendState.RenderTarget[0];
         // premultiplied colour, the target keeps its alpha
@@ -1782,7 +1844,8 @@ void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
         r.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED;
     }
     d.DSVFormat = k.has_ds ? DXGI_FORMAT_D24_UNORM_S8_UINT : DXGI_FORMAT_UNKNOWN;
-    d.SampleDesc.Count = 1;
+    d.SampleDesc.Count = k.samples;
+    d.RasterizerState.MultisampleEnable = k.samples > 1;
 }
 
 // a point is drawn as its whole console pixel by a geometry shader, solid, front facing and never culled
@@ -1858,6 +1921,7 @@ ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const
     if (ext_) ext_->Sampled(d, &t, 0, info);
     sv.Format = t.depth ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : t.fmt;
     // the console reads the pixels it is about to overwrite: give the draw a copy
+    ResolveSamples(t);
     if (feedback) return Feedback(t);
     Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     if (t.depth) info.shadow = ShadowDepthKind(d.format);
@@ -2298,6 +2362,7 @@ void D3D12Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t
     k.has_rt = bound_rt_ != nullptr;
     k.has_ds = bound_ds_ != nullptr;
     k.rtfmt = bound_rt_ ? bound_rt_->fmt : 0;
+    k.samples = bound_rt_ ? bound_rt_->samples : bound_ds_->samples;
     k.mv = motion_draw_;
     KeyBlend(s, k);
     if (k.has_ds) KeyDepthStencil(s, a, k);
@@ -2878,7 +2943,7 @@ float D3D12Backend::SamplesPerPixel() const {
     const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
     if (!t || !t->gw || !t->gh) return 1;
     float area = float(t->w) * float(t->h) / (float(t->gw) * float(t->gh));
-    return area * float(t->res->GetDesc().SampleDesc.Count);
+    return area * float(t->samples);
 }
 
 // reports whose draws the GPU has finished, written as the console's GPU writes them: time, count, then 0 for done
@@ -3032,7 +3097,7 @@ void D3D12Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
         rs.push_back(ScaledRect(t, int(v.x), int(v.y), int(v.x + v.w), int(v.y + v.h)));
     }
     if (t.depth) {
-        Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        RasterTarget(t);
         D3D12_CLEAR_FLAGS cf = D3D12_CLEAR_FLAGS(((c.flags & kClearZ) ? D3D12_CLEAR_FLAG_DEPTH : 0) |
                                                  ((c.flags & kClearStencil) ? D3D12_CLEAR_FLAG_STENCIL : 0));
         cl_->ClearDepthStencilView(Cpu(dsv_heap_.Get(), t.view, dsv_inc_), cf, std::clamp(c.z, 0.0f, 1.0f),
@@ -3040,7 +3105,7 @@ void D3D12Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
     } else {
         // pixels the CPU wrote before this clear go in first, a later upload would paint over the clear
         if (LatchCpuWrite(t)) UploadTarget(t, s.rt);
-        Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        RasterTarget(t);
         float col[4];
         Color(c.color, col);
         for (int i = 0; t.range != 1 && i < 3; i++) col[i] /= t.range;
@@ -3147,7 +3212,7 @@ constexpr float kTapsSlack = 1e-3f;
 void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D12_RESOURCE_STATES& src_state,
                               Target& dst_t, const CopyList& l) {
     Transition(src_res, src_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    Transition(dst_t.res.Get(), dst_t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    RasterTarget(dst_t);
     D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), dst_t.view, rtv_inc_);
     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
     float src_scale = float(src_t.w) / src_t.gw;
@@ -3171,7 +3236,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
         float uv[4] = {r.x0 / src_t.gw, r.y0 / src_t.gh, (r.x1 - r.x0) / src_t.gw, (r.y1 - r.y0) / src_t.gh};
         uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - kTapsSlack));
         float mul = 1 / dst_t.range;
-        BlitOptions o{.alpha = true, .taps = taps, .mul = mul, .rtv = dst_t.fmt};
+        BlitOptions o{.alpha = true, .taps = taps, .mul = mul, .rtv = dst_t.fmt, .samples = dst_t.samples};
         Blit(src_res, src_t.fmt, uv, o);
     }
     dst_t.drawn = true;
@@ -3237,7 +3302,7 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count, 
     Target* dst_t = EnsureTarget(dst, false);
     if (!dst_t || src_t == dst_t) return;
     CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points};
-    if (src_t->fmt != dst_t->fmt) {
+    if (dst_t->ms || src_t->fmt != dst_t->fmt) {
         // formats differ: drawn across
         CopyByDraw(*src_t, src_t->res.Get(), src_t->state, *dst_t, l);
         return;
@@ -3375,6 +3440,8 @@ bool D3D12Backend::BlitMovie(const float* uv) {
     return true;
 }
 
+#include "anti_aliasing.inc"
+
 void D3D12Backend::BlitFrame(Target& t) {
     // 16:9 when the console reports a widescreen display, else 4:3
     bool wide = app::Widescreen();
@@ -3420,7 +3487,25 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
         bootMasked_ = false;
         LOGR("Boot: no movie draw, restoring game picture");
     }
-    if (t && !bootMasked_) BlitFrame(*t);
+    if (t && !bootMasked_) {
+        bool filtered = !movieStream_ && app::Get().upscaler == "off" && app::Get().anti_aliasing == "smaa";
+        if (filtered && ApplySmaa(*t)) {
+            Target output;
+            output.res = blended_.res;
+            output.fmt = blended_.fmt;
+            output.state = blended_.state;
+            cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
+            BlitFrame(output);
+            blended_.state = output.state;
+        } else {
+            if (filtered) {
+                up_failed_ = true;
+                cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
+                LOG_FIRST(1, "AA: SMAA unavailable");
+            }
+            BlitFrame(*t);
+        }
+    }
     RenderUi();
     Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
 }
@@ -3823,9 +3908,15 @@ void D3D12Backend::PresentHeld() {
 void D3D12Backend::ApplySettings() {
     float want = app::RenderScale(guest_h_);
     bool remake = ext_ && ext_->Settings();
-    if (std::fabs(want - scale_) > 1e-4f || remake) {
+    unsigned samples = RequestedSamples();
+    if (std::fabs(want - scale_) > 1e-4f || remake || samples != samples_) {
+        samples_ = samples;
+        LOGR("AA: %s, %u raster samples", app::video::AaName(app::Get()).c_str(), samples_);
         Flush();
-        for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
+        for (auto& [key, tg] : targets_) {
+            (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
+            if (tg.resolve_view != ~0u) free_dsv_.push_back(tg.resolve_view);
+        }
         main_ds_ = draw_rt_ = draw_ds_ = nullptr;
         targets_.clear();
         scale_ = want;

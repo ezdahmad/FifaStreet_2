@@ -4,7 +4,8 @@ import hashlib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = 'FifaStreet2-Remade-2.1.1-win64.zip'
+VERSION = '2.2.0'
+NAME = f'FifaStreet2-Remade-{VERSION}-win64.zip'
 
 
 HD_PACKS = {
@@ -25,7 +26,7 @@ def package_textures(hd_mods, output):
     """Provide a ready-to-use mod list beside the combined pack."""
     pack = 'HD Texture Mod'
     output.mkdir(parents=True, exist_ok=True)
-    version = '2.1.3'
+    version = VERSION
     path = output / f'FifaStreet2-Remade-{version}-HD-Texture-Mod.zip'
     files = {f'{pack}/data/{item}': pack_data(hd_mods, pack) / item for item in HD_PACKS[pack]}
     for item in HD_PACKS['HD Cinematics']:
@@ -84,6 +85,7 @@ def package(stage, output, hd_mods=None):
     if files['resources/fonts/startup.bgra'].stat().st_size != 2048 * 824 * 4:
         raise ValueError('Invalid startup font dimensions')
     include('INSTALL.txt', ROOT / 'scripts/release/INSTALL.txt')
+    include('licenses/SMAA.txt', ROOT / 'sdk/runtime/gpu/smaa/LICENSE.txt')
     licenses = stage / 'licenses'
     for name in ('NVIDIA-DLSS.txt', 'AMD-FidelityFX.md', 'Intel-XeSS.txt', 'XboxXBERecomp.txt',
                  'Zydis.txt', 'Zycore.txt'):
@@ -117,7 +119,7 @@ def package(stage, output, hd_mods=None):
                 raise ValueError(name)
             archive.write(src, name, compress_type=zipfile.ZIP_STORED if name == "compiler.zip" else zipfile.ZIP_DEFLATED)
         archive.writestr('settings.toml', 'display_mode = "borderless"\nwidth = 0\nheight = 0\n'
-                         'render_percent = 100\nfps_cap = 60\nframe_interpolation = true\n')
+                         'render_percent = 100\nanti_aliasing = "msaa4"\nfps_cap = 60\nframe_interpolation = true\n')
         archive.writestr('assets/README.txt', 'Select your USA Xbox ISO on launch or place it here. Extracted copies need default.xbe and the data folder.\n')
     with zipfile.ZipFile(path) as archive:
         if archive.testzip() is not None or len(archive.namelist()) != len(files) + 2:

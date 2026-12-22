@@ -36,6 +36,26 @@ int main(){
     };
     OpenVideo();frame();assert(active&&row==ModeRow);
     hit(Accept);assert(draft.display_mode==saved.display_mode);
+    // Simulate a GPU with 2x and 4x support. Don't expose unsupported 8x.
+    assert(draft.anti_aliasing=="msaa4" && AaName(draft)=="Off" && RasterSamples(draft)==1);
+    sampleMask=2;
+    assert(AaName(draft)=="MSAA 2x" && RasterSamples(draft)==2);
+    sampleMask=2|4;
+    assert(AaName(draft)=="MSAA 4x" && RasterSamples(draft)==4);
+    Options();
+    engines={"off","dlss","fsr","xess"};
+    assert((aaModes==std::vector<std::string>{"off","smaa","msaa2","msaa4"}));
+    row=AntiAlias;
+    hit(Left);assert(AaName(draft)=="MSAA 2x");
+    hit(Left);assert(AaName(draft)=="SMAA 1x");
+    hit(Right);assert(AaName(draft)=="MSAA 2x");
+    hit(Right);assert(AaName(draft)=="MSAA 4x");
+    hit(Right);assert(AaName(draft)=="Off"&&!Enabled(Quality)&&Enabled(Scale));
+    row=Upscale;hit(Right);assert(draft.upscaler=="dlss"&&draft.upscaler_mode=="quality"&&!Enabled(AntiAlias));
+    row=Quality;hit(Left);assert(draft.upscaler_mode=="performance");
+    row=Upscale;hit(Left);assert(Enabled(AntiAlias)&&draft.upscaler=="off");
+    row=AntiAlias;hit(Right);assert(draft.anti_aliasing=="smaa");
+    row=ModeRow;
     hit(Down);hit(Down);hit(Right);assert(draft.interp&&!Get().interp);
     hit(Down);hit(Down);hit(Right);assert(!Enabled(Sync));hit(Up);assert(row==Frames);
     hit(Up);hit(Up);hit(Up);assert(row==Test);
@@ -44,9 +64,20 @@ int main(){
     hit(Accept);hit(Back);assert(!deadline&&!Get().interp);
     hit(Accept);VideoDisplayFailed();frame();assert(!deadline&&!Get().interp);
     hit(Accept);hit(Accept);assert(active);deadline-=1;hit(Accept);assert(Get().interp&&!active);
-    Get()={};Load();assert(Get().interp&&Get().buttons[8]=="y");
+    Get()={};Load();assert(Get().anti_aliasing=="smaa"&&Get().interp&&Get().buttons[8]=="y");
     std::ifstream stream(file);std::string text((std::istreambuf_iterator<char>(stream)),{});stream.close();
     assert(text.find("custom = 73")!=std::string::npos);
+    std::ofstream(file)<<"upscaler='dlss'\nupscaler_mode='native'\n";
+    Get()={};Load();assert(Get().upscaler=="off"&&AaName(Get())=="MSAA 4x");
+    std::ofstream(file)<<"upscaler='dlss'\nupscaler_mode='quality'\n";
+    Get()={};Load();assert(Get().upscaler=="dlss"&&Get().upscaler_mode=="quality");
+    std::ofstream(file)<<"anti_aliasing='off'\n";
+    Get()={};Load();assert(AaName(Get())=="Off");
+    sampleMask=2|4|8;
+    for(unsigned n:{2u,8u}){
+        std::ofstream(file)<<"anti_aliasing='msaa"<<n<<"'\n";
+        Get()={};Load();assert(RasterSamples(Get())==n);
+    }
     std::ofstream(file)<<"bad toml";assert(!SaveVideo()&&std::filesystem::file_size(file)==8);
     std::filesystem::remove(file);std::filesystem::remove(dir);
     ImGui::DestroyContext();puts("Navigation, timeout, failure, cancel, save, reload and custom settings passed");

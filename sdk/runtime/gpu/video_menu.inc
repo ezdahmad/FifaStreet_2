@@ -16,6 +16,25 @@ static double deadline;
 static std::string message;
 static std::vector<Mode> modes;
 static std::vector<std::string> engines;
+static std::vector<std::string> aaModes;
+static unsigned sampleMask;
+
+// Use the same hardware fallback in the renderer and the menu.
+static unsigned RasterSamples(const Settings& s) {
+    if(s.upscaler!="off")return 1;
+    if(s.anti_aliasing=="msaa8" && (sampleMask&8))return 8;
+    if(s.anti_aliasing=="msaa4" && (sampleMask&4))return 4;
+    if((s.anti_aliasing=="msaa4" || s.anti_aliasing=="msaa2") && (sampleMask&2))return 2;
+    return 1;
+}
+
+static std::string AaName(const Settings& s) {
+    if(s.upscaler!="off")return "Managed by upscaler";
+    if(s.anti_aliasing=="smaa")return "SMAA 1x";
+    unsigned n=RasterSamples(s);
+    if(n>1)return "MSAA "+std::to_string(n)+"x";
+    return "Off";
+}
 
 static void Options() {
     modes.clear();
@@ -37,6 +56,8 @@ static void Options() {
     modes.erase(std::unique(modes.begin(),modes.end(),[](Mode a,Mode b){return a.width==b.width&&a.height==b.height;}),modes.end());
     modes.insert(modes.begin(),{});
     engines={"off"};
+    aaModes={"off","smaa"};
+    for(unsigned n:{2u,4u,8u})if(sampleMask&n)aaModes.push_back("msaa"+std::to_string(n));
     auto has=[](const char* name){std::error_code ec;return std::filesystem::is_regular_file(ExeDir()/name,ec);};
     if (vendor==0x10de && has("nvngx_dlss.dll")) engines.push_back("dlss");
     if (has("amd_fidelityfx_loader_dx12.dll") && has("amd_fidelityfx_upscaler_dx12.dll")) engines.push_back("fsr");
@@ -47,6 +68,7 @@ static void Apply(const Settings& s) {
     bool resize=g.display_mode!=s.display_mode || g.width!=s.width || g.height!=s.height;
     if(resize){g.display_mode=s.display_mode; g.width=s.width; g.height=s.height;}
     std::atomic_ref<bool>(g.interp).store(s.interp); g.vsync=s.vsync; g.vrr=s.vrr;
+    g.anti_aliasing=s.anti_aliasing;
     g.aniso=s.aniso; g.render_percent=s.render_percent;
     g.upscaler=s.upscaler; g.upscaler_mode=s.upscaler_mode; g.upscaler_sharpness=s.upscaler_sharpness;
     if (resize) ApplyDisplay();
@@ -61,10 +83,11 @@ template<class T> static T Cycle(const std::vector<T>& list,T item,int step) {
     if (pos==list.end()) return step>0?list.front():list.back();
     return list[(int(pos-list.begin())+step+int(list.size()))%int(list.size())];
 }
-enum Row { ModeRow,Resolution,Frames,Sync,Variable,Upscale,Quality,Sharpness,Scale,Filter,Test,Count };
+enum Row { ModeRow,Resolution,Frames,Sync,Variable,AntiAlias,Upscale,Quality,Sharpness,Scale,Filter,Test,Count };
 static bool Enabled(int i){
     if(i==Sync)return !draft.vrr;
     if(i==Variable)return supportedVRR || draft.vrr;
+    if(i==AntiAlias)return draft.upscaler=="off";
     if(i==Quality)return draft.upscaler!="off";
     if(i==Sharpness)return draft.upscaler=="fsr";
     if(i==Scale)return draft.upscaler=="off";
@@ -81,8 +104,20 @@ static void Change(int d) {
     case Frames:s.interp=!s.interp;break;
     case Sync:s.vsync=!s.vsync;break;
     case Variable:s.vrr=!s.vrr;break;
-    case Upscale:s.upscaler=Cycle(engines,s.upscaler,d);break;
-    case Quality:s.upscaler_mode=Cycle<std::string>({"native","quality","balanced","performance"},s.upscaler_mode,d);break;
+    case AntiAlias:{
+        unsigned n=RasterSamples(s);
+        std::string current=n>1 ? "msaa"+std::to_string(n) : s.anti_aliasing=="smaa" ? "smaa" : "off";
+        s.anti_aliasing=Cycle(aaModes,current,d);
+        break;
+    }
+    case Upscale:
+        s.upscaler=Cycle(engines,s.upscaler,d);
+        if(s.upscaler=="dlss" && s.upscaler_mode=="native")s.upscaler_mode="quality";
+        break;
+    case Quality:
+        if(s.upscaler=="dlss")s.upscaler_mode=Cycle<std::string>({"quality","balanced","performance"},s.upscaler_mode,d);
+        else s.upscaler_mode=Cycle<std::string>({"native","quality","balanced","performance"},s.upscaler_mode,d);
+        break;
     case Sharpness:s.upscaler_sharpness=std::clamp(int(s.upscaler_sharpness)+10*d,0,100);break;
     case Scale:s.render_percent=Cycle<unsigned>({50,66,75,85,100,125,150},s.render_percent,d);break;
     case Filter:s.aniso=Cycle<unsigned>({0,2,4,8,16},s.aniso,d);break;
@@ -91,12 +126,13 @@ static void Change(int d) {
 static void Draw(double now) {
     auto& s=draft;
     const char* names[]={"Display mode","Resolution","Frame interpolation","VSync","Variable refresh (VRR)",
-        "Upscaler","Upscaler quality","FSR sharpness","Render scale","Anisotropic filtering","Apply & Save"};
+        "Anti-Aliasing","Upscaler","Upscaler quality","FSR sharpness","Render scale","Anisotropic filtering","Apply & Save"};
     const char* tips[]={"Borderless uses the desktop. Windowed opens a resizable window.",
         "In borderless mode this sets the render resolution.",
         "The game runs at 60 FPS. Interpolation adds one frame between each pair.",
         "Wait for the display refresh to reduce tearing.",
-        "Enable adaptive sync on your monitor first. VRR overrides VSync.",
+        "VRR requires a compatible monitor with adaptive sync enabled. It overrides VSync.",
+        "Choose SMAA 1x for a lightweight smoothing filter.",
         "Hardware support is checked when you test changes.",
         "Native keeps full resolution. Other modes reduce GPU load.",
         "Adjust the sharpening pass for FSR.",
@@ -110,6 +146,7 @@ static void Draw(double now) {
         s.width&&s.height?std::to_string(s.width)+" x "+std::to_string(s.height):"Desktop",
         s.fps_cap==60?(s.interp?"120 FPS":"60 FPS"):on(s.interp),s.vrr?"Managed by VRR":on(s.vsync),
         Enabled(Variable)?on(s.vrr):"Unavailable",
+        AaName(s),
         s.upscaler=="fsr"?"AMD FSR":s.upscaler=="dlss"?"NVIDIA DLSS":s.upscaler=="xess"?"Intel XeSS":"Off",
         Enabled(Quality)?cap(s.upscaler_mode):"-",Enabled(Sharpness)?std::to_string(s.upscaler_sharpness)+"%":"-",
         Enabled(Scale)?std::to_string(s.render_percent)+"%":"Automatic",s.aniso?std::to_string(s.aniso)+"x":"Game default",""};
@@ -151,16 +188,31 @@ static void Draw(double now) {
     box(0,0,900,816,IM_COL32(243,241,231,252));box(0,0,900,92,ink);box(0,0,10,92,gold);
     label(36,20,46,white,"DISPLAY & GRAPHICS");label(862,34,22,gold,"REMADE",true);
     for(int i=0;i<Count;i++){
-        float v=107+i*51+(i>=Upscale?12:0)+(i==Test?12:0);
+        float v=107+i*47+(i>=AntiAlias?12:0)+(i==Test?12:0);
         bool sel=i==row;
-        if(sel){box(18,v,864,49,ink);box(18,v,8,49,gold);}
-        else if(i==Upscale||i==Test)box(36,v-6,828,1,0x55333333);
+        if(sel){box(18,v,864,46,ink);box(18,v,8,46,gold);}
+        else if(i==AntiAlias||i==Test)box(36,v-6,828,1,0x55333333);
         auto color=sel?white:Enabled(i)?ink:IM_COL32(116,116,109,255);
         label(42,v+8,31,color,names[i]);
         if(i==Test)label(855,v+11,24,sel?gold:ink,"Confirm on next screen",true);
         else label(855,v+9,29,sel?gold:color,sel?"<   "+vals[i]+"   >":vals[i],true);
     }
-    label(36,710,22,message.empty()?ink:IM_COL32(155,40,18,255),message.empty()?tips[row]:message);
+    // Keep contextual help separate from the selectable Apply & Save row.
+    const bool status = !message.empty();
+    const char* note = status ? message.c_str() : tips[row];
+    if (!status && row==AntiAlias && (sampleMask&4))
+        note="Try MSAA 4x for smoother edges or SMAA 1x for lower GPU load.";
+    box(0,700,900,54,IM_COL32(232,230,219,255));
+    box(0,700,900,1,0x55333333);
+    box(36,713,84,28,status ? ink : gold);
+    const char* badge=status?"STATUS":"NOTES";
+    label(78-ImGui::GetFont()->CalcTextSizeA(18*k,10000,0,badge).x/(2*k),
+          718,18,status ? white : ink,badge);
+    const float wrap=726*k;
+    auto* font=ImGui::GetFont();
+    float height=font->CalcTextSizeA(21*k,10000,wrap,note).y;
+    dl->AddText(font,21*k,at(138,727-height/(2*k)),status ? IM_COL32(155,40,18,255) : ink,
+                note,nullptr,wrap);
     box(0,754,900,62,ink);
     prompts(36,785,"Select","Cancel");
     if(deadline){
@@ -195,7 +247,7 @@ static void Frame(bool& failed,std::string& key,bool tearing){
     }
     if(deadline){
         if(failed || displayFailed || now>=deadline || (keys&Back)){
-            message=displayFailed?"Fullscreen mode unavailable. Changes reverted.":failed?"Upscaler unavailable on this system. Changes reverted.":"Previous settings restored.";
+            message=displayFailed?"Fullscreen mode unavailable. Changes reverted.":failed?"Graphics mode unavailable. Changes reverted.":"Previous settings restored.";
             reset(saved);deadline=0;
         }else if((keys&Accept) && deadline-now<14.65){
             if(SaveVideo()){LOGR("Display: settings saved");Close();return;}

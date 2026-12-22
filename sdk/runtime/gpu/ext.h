@@ -23,6 +23,11 @@ namespace gpu {
 // a console surface the renderer draws into
 struct Target {
     Microsoft::WRL::ComPtr<ID3D12Resource> res;
+    // Rasterize into ms, resolve into res for ordinary texture reads and presentation.
+    Microsoft::WRL::ComPtr<ID3D12Resource> ms;
+    D3D12_RESOURCE_STATES ms_state = D3D12_RESOURCE_STATE_COMMON;
+    uint32_t samples = 1, resolve_view = ~0u;
+    bool ms_dirty = false;
     bool depth = false;
     uint32_t gw = 0, gh = 0, w = 0, h = 0;
     uint32_t view = 0;

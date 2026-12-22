@@ -31,6 +31,10 @@ Compile tests/memory.cpp, tests/identity.cpp and tests/maintenance.cpp separatel
 - On startup, the mod report checks the active fe.viv and ig.viv sources against base_hash in the combined pack's prompts.json. It checks load order and warns if an index comes from another pack. This does not merge archives.
 - Test a changed save and a clean exit. Unchanged bytes should reuse the snapshot even when timestamps change. The maintenance test simulates a failed disk commit and checks that backup rotation is skipped. Link the test with advapi32.
 
+## Graphics checks for 2.2.0
+
+Use F11 to preview anti-aliasing. Check the default MSAA 4x setting, the fallback to 2x or Off, and the saved setting after restart. Check SMAA 1x in a match and verify that enabling an upscaler disables separate anti-aliasing. The SMAA shader and lookup tables are in `sdk/runtime/gpu/smaa`.
+
 ## Runtime checks
 
 - The EXE, Xbox executable and generated DLL must all match the build record. File dates alone never authorize reuse. Linking writes a pending file beside the DLL. A failed replacement restores the previous record when possible. If interrupted, a mismatch forces another build.
