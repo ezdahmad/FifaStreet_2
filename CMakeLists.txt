@@ -1,7 +1,7 @@
 # FIFA Street 2 (original Xbox), statically recompiled
 
 cmake_minimum_required(VERSION 3.25)
-project(fifast2 VERSION 2.3.2 DESCRIPTION "FIFA Street 2 Remade" LANGUAGES C CXX)
+project(fifast2 VERSION 2.3.3 DESCRIPTION "FIFA Street 2 Remade" LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
