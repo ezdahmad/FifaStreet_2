@@ -41,6 +41,8 @@ void Init(const std::string& dir, const std::string& prefix, bool append) {
             fs::remove(old(3), ec);
             for (int i = 2; i >= 1; i--) fs::rename(old(i), old(i + 1), ec);
             fs::rename(g_path, old(1), ec);
+            // a crashed or frozen game still closing holds its log open: it can't be moved, only copied
+            if (ec) fs::copy_file(g_path, old(1), fs::copy_options::overwrite_existing, ec);
         }
         g_file = std::fopen(g_path.c_str(), append ? "a" : "w");
         return;

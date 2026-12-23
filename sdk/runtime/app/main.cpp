@@ -97,6 +97,8 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
             kernel::LogGuestMemory(*t->ctx);
         }
         d3d::LogPush();
+    } else {
+        LOGE("abort on thread %lu", GetCurrentThreadId());  // the lines before it tell why
     }
     HANDLE f = CreateFileW((dir / name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return EXCEPTION_CONTINUE_SEARCH;
@@ -581,7 +583,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     app::Load();
     if (app::kGame.init) app::kGame.init();
     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
-    else app::LogSystem();
+    else {
+        app::LogSystem();
+        if (!prepareOnly && !logx::kVerbose) {
+            try {
+                for (auto& line : maintenance::LastCrash(app::DataDir() / "logs", log, app::DataDir() / "CrashDumps"))
+                    LOGR("%s", line.c_str());
+            } catch (...) { LOGE("crash: could not read the earlier logs"); }
+            logx::Flush();
+        }
+    }
 
     app::GameFiles game;
     if (!app::FindGame(game, selected)) {

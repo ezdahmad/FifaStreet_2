@@ -95,5 +95,49 @@ int main() {
     if (fixture::CanSnapshot()) Snapshot("hdd", dest);
     for (auto& d : fs::directory_iterator(dest))
         if (d.path().filename() != "session-other") CHECK(fs::file_size(d.path() / "E/UDATA/profile/Saved Game") <= 7);
-    std::puts("Snapshot, mod, pressure and crash summary checks passed");
+    // The last crash reaches the next log, from whichever kept log holds it.
+    auto write = [](const fs::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    auto has = [](const std::vector<std::string>& lines, const std::string& text) {
+        return std::count(lines.begin(), lines.end(), text) == 1;
+    };
+    fs::create_directory("logs");
+    CHECK(LastCrash("logs", "game", "dumps").empty());
+    const std::string normal = "[    0.005] Game, today\n[    9.000] error: saves: disk full\n[   10.000] Exit (0)\n";
+    std::string crash = "[    0.005] Game, yesterday\r\n";
+    for (int i = 0; i < 100; ++i) crash += "[   50.000] line " + std::to_string(i) + "\r\n";
+    crash += "[   51.000] error: exception C0000005 at 0001 on guest thread 4\r\n[   51.001] error:   in Game.dll +10\r\n";
+    write("logs/game.1.log", normal);
+    CHECK(LastCrash("logs", "game", "dumps").empty());
+    write("logs/game.2.log", crash);
+    auto last = LastCrash("logs", "game", "dumps");  // no summary
+    CHECK(last.front() == "Last crash, copied from game.2.log:" && last.back() == "End of the last crash");
+    CHECK(last[1] == "| [    0.005] Game, yesterday" && last.size() == 1 + 1 + 40 + 2 + 1);
+    CHECK(has(last, "| [   51.000] error: exception C0000005 at 0001 on guest thread 4"));
+    CHECK(has(last, "| [   51.001] error:   in Game.dll +10") && has(last, "| [   50.000] line 60"));
+    CHECK(!has(last, "| [   50.000] line 59"));
+    // The summary of that crash, not of another one.
+    fs::create_directory("dumps");
+    write("dumps/old.txt", "old crash\n");
+    write("dumps/new.txt", "new crash\r\n");
+    write("dumps/new.dmp", "dump");
+    auto ended = fs::last_write_time("logs/game.2.log");
+    fs::last_write_time("dumps/old.txt", ended - std::chrono::minutes(30));
+    fs::last_write_time("dumps/new.txt", ended - std::chrono::seconds(1));
+    last = LastCrash("logs", "game", "dumps");
+    CHECK(has(last, "Summary, CrashDumps/new.txt:") && has(last, "| new crash") && !has(last, "| old crash"));
+    // A log that only carries the copy isn't a crash, and a short one that aborted is.
+    std::string copied = "[    0.005] Game, today\n";
+    for (auto& l : last) copied += "[    0.006] " + l + "\n";
+    write("logs/game.1.log", copied);
+    fs::remove("logs/game.2.log");
+    CHECK(LastCrash("logs", "game", "dumps").empty());
+    write("logs/game.3.log", "[    0.005] Game, monday\n[    2.000] error: the GPU dropped the device\n[    2.001] error: abort on thread 7\n");
+    last = LastCrash("logs", "game", "none");
+    CHECK(last.size() == 5 && has(last, "| [    0.005] Game, monday") && has(last, "| [    2.001] error: abort on thread 7"));
+    // Another instance's logs stay apart, and a huge crash is cut.
+    CHECK(LastCrash("logs", "game-2", "none").empty());
+    for (int i = 0; i < 5000; ++i) crash += "[   51.002] error:   from ? +0\n";
+    write("logs/game.1.log", crash);
+    CHECK(LastCrash("logs", "game", "none").size() == 1 + 1 + 40 + 400 + 1);
+    std::puts("Snapshot, mod, pressure, crash summary and last crash checks passed");
 }

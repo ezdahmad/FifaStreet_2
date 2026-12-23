@@ -91,7 +91,8 @@ Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decod
 
 - **SaveBackups/hdd** keeps up to five snapshots. The game checks for changed saves at startup and on a clean exit. Failed writes skip the exit backup. To restore, close the game, keep a copy of your current **hdd** folder and copy the chosen snapshot's **E** folder into **hdd**.
 - **logs/mod-conflicts.txt** shows which mod wins for each shared file. It also checks combined button archives against the active source packs recorded in **prompts.json**. Rebuild the combined pack if its source changed.
-- **logs/fifast2.log** records frame timing and warns when physical memory runs low.
+- **logs/fifast2.log** records frame timing and warns when physical memory runs low. After a crash, the next logs also include its details, so you can send this file even if you have started the game again.
+- **logs/fifast2.1.log** to **fifast2.3.log** are the three sessions before it.
 - **CrashDumps** contains local reports and dumps. Review them before sharing.
 - Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler.zip** and **compiler.sha256** in the game folder for offline repairs.
 - The first launch after this update rebuilds the game DLL once. The launcher verifies the compiler before using it and checks the generated DLL before loading it. If verification fails, extract the Windows ZIP into a clean folder and select your USA Xbox image again. Keep your original folder until you have transferred your saves.

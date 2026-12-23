@@ -1,8 +1,11 @@
 #pragma once
 #include <algorithm>
+#include <chrono>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <string>
 #include <vector>
 #include <windows.h>
 #include "app/file_hash.h"
@@ -226,5 +229,63 @@ inline unsigned Conflicts(const std::vector<std::string>& dirs, std::ostream& ou
     }
     out << count << " overrides\n";
     return count;
+}
+
+// The last crash among the kept logs (prefix.1.log, the newest, to prefix.3.log), as lines for the new log. Players start
+// the game again before they send its log, and the crash is then only in an older one. Copied lines begin with "| ", so a
+// later start never takes them for a crash of its own.
+inline std::vector<std::string> LastCrash(const fs::path& logs, const std::string& prefix, const fs::path& dumps) {
+    constexpr size_t kBefore = 40, kAfter = 400;
+    std::error_code ec;
+    for (int i = 1; i <= 3; ++i) {
+        auto name = prefix + "." + std::to_string(i) + ".log";
+        std::ifstream in(logs / name);
+        std::string line, session;
+        std::deque<std::string> found;
+        bool crashed = false;
+        for (size_t after = 0; after < kAfter && std::getline(in, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (session.empty()) session = line;
+            if (!crashed) {
+                auto text = line.find("] ");
+                crashed = text != line.npos && (!line.compare(text + 2, 17, "error: exception ") ||
+                                                !line.compare(text + 2, 13, "error: abort "));
+                if (!crashed && found.size() == kBefore) found.pop_front();
+            }
+            after += crashed;
+            found.push_back(line);
+        }
+        if (!crashed) continue;
+        std::vector<std::string> out{"Last crash, copied from " + name + ":"};
+        if (found.front() != session) out.push_back("| " + session);
+        for (auto& l : found) out.push_back("| " + l);
+        // The summary is written just before the log's last lines.
+        auto ended = fs::last_write_time(logs / name, ec);
+        fs::path summary;
+        auto nearest = fs::file_time_type::duration(std::chrono::minutes(2));
+        if (!ec)
+            for (fs::directory_iterator it(dumps, ec), end; !ec && it != end; it.increment(ec)) {
+                std::error_code skip;
+                if (it->path().extension() != ".txt") continue;
+                auto written = it->last_write_time(skip);
+                if (skip) continue;
+                auto apart = written > ended ? written - ended : ended - written;
+                if (apart < nearest) {
+                    nearest = apart;
+                    summary = it->path();
+                }
+            }
+        if (!summary.empty()) {
+            out.push_back("Summary, CrashDumps/" + Utf8(summary.filename()) + ":");
+            std::ifstream text(summary);
+            for (int n = 0; n < 20 && std::getline(text, line); ++n) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                out.push_back("| " + line);
+            }
+        }
+        out.push_back("End of the last crash");
+        return out;
+    }
+    return {};
 }
 } // namespace maintenance
