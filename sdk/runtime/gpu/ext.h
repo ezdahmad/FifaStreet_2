@@ -41,6 +41,7 @@ struct Target {
     TextureDesc guest;            // the console surface: format, pitch, swizzled or linear
     Microsoft::WRL::ComPtr<ID3D12Resource> fb;  // copy read by draws that sample the target they render to
     D3D12_RESOURCE_STATES fb_state = D3D12_RESOURCE_STATE_COPY_DEST;
+    Microsoft::WRL::ComPtr<ID3D12Resource> half;  // copy at half the size, read by draws that shrink it a lot
     DXGI_FORMAT fmt = DXGI_FORMAT_B8G8R8A8_UNORM;
     float range = 1;         // colour held divided by it until the extension resolves the target
     uint64_t tag = ~0ull;    // the extension's

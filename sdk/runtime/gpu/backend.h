@@ -60,7 +60,8 @@ public:
     virtual void EndFrame() {}
     virtual void ShowPicture(int) {}
     virtual void DropPicture(int) {}
-    virtual double GpuMs() { return 0; }  // the GPU's time for one of a frame's renders, lately
+    virtual double GpuMs() { return 0; }   // the GPU's time for one of a frame's renders, lately
+    virtual double ShowMs() { return 0; }  // the GPU's time to put one picture on the screen, lately
 
     // the XDK's fences and busy checks against the render thread; a backend that draws at once is never behind
     virtual uint32_t Fence() { return ++fence_; }

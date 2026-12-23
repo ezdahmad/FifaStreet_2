@@ -44,7 +44,7 @@ Frame rate and VSync do different jobs. The frame rate sets how many pictures th
 | **G-SYNC / FreeSync** | The screen refreshes when a picture is ready. No tearing within the monitor's range. Turn it on in the monitor and the graphics driver first. Best with **Original**. |
 | **Off** | Pictures appear at once. Lowest delay, but the picture can tear. |
 
-With **Original** and **VSync**, 60 FPS looks even only on screens that are a multiple of 60 Hz, such as 60, 120, 180 or 240 Hz. On a 144 Hz screen, some pictures stay for two refreshes and others for three, so motion looks choppy. **Smooth** avoids this because it draws the right moment for each refresh. If your graphics card cannot draw every refresh, Smooth uses every second or third one and stays even.
+With **Original** and **VSync**, 60 FPS looks even only on screens that are a multiple of 60 Hz, such as 60, 120, 180 or 240 Hz. On a 144 Hz screen, some pictures stay for two refreshes and others for three, so motion looks choppy. **Smooth** avoids this because it draws the right moment for each refresh. If your graphics card cannot draw every refresh, Smooth uses every second or third one and stays even. If that is still too much for it, Smooth shows the game's own 60 FPS.
 
 ## Mods
 

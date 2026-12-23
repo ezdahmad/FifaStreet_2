@@ -70,6 +70,7 @@ struct PaceInput {
     ScreenClock screen;
     double cpu = 1;         // recording one picture
     double gpu = 1;         // drawing one picture
+    double show = 0;        // putting one on the screen, on the GPU too
 };
 
 class Pacer {
@@ -80,7 +81,6 @@ public:
         const double P = in.period;
         const double d = in.screen.period > 0 ? in.screen.period : P;
         const int n = in.sync == Sync::VSync ? Multiple(1000 / d) : 0;
-        const double lead = Lead(d);
         double expected = arrival_ + P + steer_;
         steer_ = 0;
         if (!running_ || std::fabs(in.now - expected) > P) {
@@ -92,9 +92,10 @@ public:
         }
         running_ = true;
         Budget(in, d, n);
+        const double lead = Lead(d, show_);
 
         // Handing over early leaves the GPU the time until the refresh.
-        const double draw = in.gpu * 1.5 + 0.5;
+        const double draw = in.gpu * 1.5 + 0.5 + in.show;
         const double ready = in.cpu + 0.3 + (in.sync == Sync::VSync ? std::max(lead, draw) : draw);
         const double need = std::clamp(in.now - arrival_ + ready, 0.0, P);
         reserve_ += reserve_ == 0 ? need : (need - reserve_) * (need > reserve_ ? 0.25 : 0.01);
@@ -113,6 +114,12 @@ public:
         // on a multiple of 60 Hz the refreshes fall at fixed places in a frame, the last on the frame itself
         const double shift = n ? 0.5 * d / P : 0;
         if (n) Steer(begin - 0.5 * d, in.screen, 0);
+        if (own_only_) {
+            // the refresh nearest to where the frame falls among in-between pictures
+            shown_ = Next(in.screen, std::max({begin + P - 0.5 * d, shown_ + 0.5 * d, in.now}));
+            out.push_back({shown_ - lead, shown_, 1, false});
+            return out;
+        }
         const double step = d * stride_;
         double tick = Next(in.screen, std::max(shown_ + step - d * 0.5, in.now));
         for (; tick <= begin + P && out.size() < 16; tick += step) {
@@ -146,9 +153,14 @@ public:
     void Stop() { running_ = false; }
     double steer() const { return steer_; }  // how much later the next game frame should start
     int stride() const { return stride_; }
+    bool own_only() const { return own_only_; }  // the game's own frames, nothing between them
     double reserve() const { return reserve_; }
 
-    static double Lead(double d) { return std::min(0.6 * d, 3.5); }
+    // How long before its refresh a picture is handed over: time enough to put it up, but not done before the
+    // refresh ahead of it.
+    static double Lead(double d, double show) {
+        return std::clamp(1.25 * show + 1, std::min(0.6 * d, 3.5), 0.85 * d + 0.5 * show);
+    }
 
 private:
     static double Next(const ScreenClock& c, double after) {
@@ -163,28 +175,41 @@ private:
     }
 
     // A PC that cannot draw every refresh draws every second or third: evenly spaced beats now and then late.
+    // Pictures stay on time until the GPU is about 95% busy, then nearly all of them come late. Never fewer than the
+    // game's own frames: those go up alone, without an even beat, only when drawing would hold up the game itself.
     void Budget(const PaceInput& in, double d, int n) {
         cpu_ += (in.cpu - cpu_) * 0.05;
         gpu_ += (in.gpu - gpu_) * 0.05;
+        show_ += (in.show - show_) * 0.05;
         if (++frames_ % 60) return;
-        const double room = std::min(0.45 * in.period / std::max(cpu_, 0.01), 0.85 * in.period / std::max(gpu_, 0.01) - 1);
-        auto fits = [&](int s, double part) {
-            double pictures = in.sync == Sync::VSync ? in.period / (d * s) - (n ? 1 : 0)
-                                                     : double(std::max(1, FreePictures(in.sync, 1000 / d) / s) - 1);
-            return pictures <= std::max(1.3, room * part);
-        };
-        auto even = [&](int s) { return !n || n % s == 0; };
+        const double own = in.sync != Sync::VSync || n ? 1 : 0;  // pictures shown that are the game's frame itself
+        const double room = std::min(0.45 * in.period / std::max(cpu_, 0.01),
+                                     (0.92 * in.period - gpu_ - own * show_) / std::max(gpu_ + show_, 0.01));
+        const int have = own_only_ ? 99 : stride_;
         int best = 1;
-        while (best < 8 && !(even(best) && fits(best, best < stride_ ? 0.8 : 1.0))) best++;
-        if (n && !even(best)) best = 1;
+        double least = 0;
+        bool fits = false;
+        for (int s = 1; s <= 16; s++) {
+            const double shown = in.sync == Sync::VSync ? in.period / (d * s)
+                                                        : double(std::max(1, FreePictures(in.sync, 1000 / d) / s));
+            if (n && n % s) continue;
+            if (s > 1 && shown < 0.98) break;
+            best = s;
+            least = shown;
+            fits = shown - own <= std::max(0.02, room * (s < have ? 0.8 : 1.0));
+            if (fits) break;
+        }
+        const double load = std::max(least * cpu_ / 0.45, (gpu_ + least * (gpu_ + show_)) / 0.98) / in.period;
+        own_only_ = in.sync == Sync::VSync && !fits && load > (own_only_ ? 0.85 : 1);
         stride_ = best;
     }
 
     bool running_ = false;
     double arrival_ = 0, reserve_ = 0, shown_ = -1e18, steer_ = 0;
-    double cpu_ = 1, gpu_ = 1;
+    double cpu_ = 1, gpu_ = 1, show_ = 0;
     uint32_t frames_ = 0;
     int stride_ = 1;
+    bool own_only_ = false;
 };
 
 }  // namespace app

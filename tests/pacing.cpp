@@ -15,9 +15,11 @@ struct Result {
     int gaps = 0, doubles = 0;
     int stride = 1;
     double frame_ms = 0, reserve = 0;
+    bool own_only = false;
+    double busy = 0;       // part of a game frame the GPU needs for all this, 0 when it draws the game's frames alone
 };
 
-static Result Run(double hz, Sync sync, double cpu = 0.8, double gpu = 1.5, double jitter = 0.4) {
+static Result Run(double hz, Sync sync, double cpu = 0.8, double gpu = 1.5, double jitter = 0.4, double show = 0.2) {
     std::mt19937 rng(7);
     std::uniform_real_distribution<double> noise(0, jitter);
     Pacer pacer;
@@ -28,18 +30,20 @@ static Result Run(double hz, Sync sync, double cpu = 0.8, double gpu = 1.5, doub
     const double P = n ? n * d : 1000 / kGameFps;
     double start = 100;
     std::map<double, double> shown;  // time to moment of the game
-    int pictures = 0, frames = 3600, from = 1200;
+    int pictures = 0, between = 0, frames = 3600, from = 1200;
     double first = 0;
     for (int f = 0; f < frames; f++) {
         double now = start + noise(rng);
         for (double t = seen.last + d; t < now; t += d) Track(seen, d, 3.3 + std::round((t - 3.3) / d) * d + noise(rng) * 0.3);
-        auto shots = pacer.Plan({now, P, sync, seen, cpu, gpu});
+        auto shots = pacer.Plan({now, P, sync, seen, cpu, gpu, show});
         for (auto& s : shots) {
             if (s.rest) continue;
             assert(s.weight > 0 && s.weight <= 1);
             if (f < from) continue;
+            if (sync == Sync::VSync) assert(s.show - s.due < d + show && s.show - s.due > show);
             shown[s.show] = (f - 1 + s.weight) * P;
             pictures++;
+            between += s.weight < 1;
         }
         if (f == from) first = start;
         start += P + pacer.steer();
@@ -47,6 +51,8 @@ static Result Run(double hz, Sync sync, double cpu = 0.8, double gpu = 1.5, doub
     Result r;
     r.stride = pacer.stride();
     r.reserve = pacer.reserve();
+    r.own_only = pacer.own_only();
+    if (between) r.busy = ((1 + double(between) / (frames - from)) * gpu + double(pictures) / (frames - from) * show) / P;
     r.per_frame = double(pictures) / (frames - from);
     r.frame_ms = (start - first) / (frames - from);
     // steady line through the pictures; a slow drift of the clocks is no judder, so over a second at a time
@@ -82,6 +88,41 @@ int main() {
     for (double hz : {144., 165., 240.}) {
         Result r = Run(hz, Sync::VSync, 0.8, 5.5);
         printf("%7.2f Hz slow GPU: every %d, %.2f pictures a frame, off by up to %.2f ms\n", hz, r.stride, r.per_frame, r.worst);
+        assert(r.stride > 1 && !r.gaps && !r.doubles && r.worst < 0.6);
+    }
+    // one that is nearly full, 90% busy, still draws every refresh
+    for (double hz : {144., 165., 240.}) {
+        const double pictures = hz / 60 + (Multiple(hz) ? 0 : 1);
+        Result r = Run(hz, Sync::VSync, 0.8, 0.9 * 1000 / 60 / pictures, 0.4, 0);
+        printf("%7.2f Hz busy GPU: every %d, %.2f pictures a frame, off by up to %.2f ms\n", hz, r.stride, r.per_frame, r.worst);
+        assert(r.stride == 1 && !r.gaps && !r.doubles && r.worst < 0.6);
+    }
+    // one that cannot draw a frame twice shows the game's own frames, and no screen gets fewer than those
+    for (double hz : {75., 90., 100., 120., 144., 165., 180., 240.}) {
+        for (Sync sync : {Sync::VSync, Sync::Variable, Sync::Off}) {
+            Result r = Run(hz, sync, 0.8, 9);
+            printf("%7.2f Hz far too slow GPU: every %d, %.2f pictures a frame, off by up to %.2f ms\n", hz, r.stride, r.per_frame, r.worst);
+            assert(r.per_frame > 0.98 && r.per_frame < 1.02 && !r.busy);
+            assert(r.own_only ? r.worst < 1000 / hz : !r.gaps && !r.doubles && r.worst < 0.6);
+        }
+    }
+    // whatever the card and the screen, it is never asked for more than it can draw in time
+    for (double hz = 48; hz <= 540; hz += hz < 200 ? 3 : 20) {
+        for (Sync sync : {Sync::VSync, Sync::Variable, Sync::Off}) {
+            for (double gpu : {0.5, 1., 2., 3., 4., 5., 6., 7., 8., 10., 14.}) {
+                for (double show : {0.1, 1., 3.}) {
+                    Result r = Run(hz, sync, 0.8, gpu, 0.4, show);
+                    if (r.busy >= 0.99 || r.per_frame < std::min(hz / 60, 1.) - 0.02)
+                        printf("%.0f Hz, %.1f ms to draw, %.1f to show: %.2f pictures a frame, %.0f%% busy\n", hz, gpu, show, r.per_frame, r.busy * 100);
+                    assert(r.busy < 0.99 && r.per_frame > std::min(hz / 60, 1.) - 0.02);
+                }
+            }
+        }
+    }
+    // one that needs long to put a picture on a large screen: handed over earlier, and counted
+    for (double hz : {144., 165., 240.}) {
+        Result r = Run(hz, Sync::VSync, 0.8, 2, 0.4, 3.9);
+        printf("%7.2f Hz slow to show: every %d, %.2f pictures a frame, off by up to %.2f ms\n", hz, r.stride, r.per_frame, r.worst);
         assert(r.stride > 1 && !r.gaps && !r.doubles && r.worst < 0.6);
     }
     // The clock keeps the screen's rate whatever the refresh signals do: late wake-ups, irregular signals, and a

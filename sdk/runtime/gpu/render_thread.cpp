@@ -872,10 +872,10 @@ private:
         if (gap > health::max_gap_us) health::max_gap_us = gap;
         if (health::frames % 600 == 0)
             LOGR("pacing: total %u frames, %u interpolated, %u late, max gap %u us, max overshoot %u us, %u pictures, %u skipped, "
-                 "%.2f Hz, every %d, reserve %.1f ms, picture %.2f ms CPU %.2f ms GPU",
+                 "%.2f Hz, every %d (0: the game's own), reserve %.1f ms, picture %.2f ms CPU %.2f ms GPU, %.2f ms to show",
                  health::frames.load(), health::interpolated.load(), health::late.load(),
                  health::max_gap_us.load(), health::max_overshoot_us.load(), health::pictures.load(), health::skipped.load(),
-                 app::RefreshHz(), pacer_.stride(), pacer_.reserve(), replay_ms_, inner_->GpuMs());
+                 app::RefreshHz(), pacer_.own_only() ? 0 : pacer_.stride(), pacer_.reserve(), replay_ms_, inner_->GpuMs(), inner_->ShowMs());
         const app::Sync sync = SyncNow();
         const app::ScreenClock screen = app::Screen(sync == app::Sync::VSync &&
                                                     (app::Get().interp || app::Multiple(app::RefreshHz())));
@@ -885,7 +885,8 @@ private:
         bool drawn = app::Get().interp && frame_open_ && FrameDrawsTo(c.s1);
         if (app::Get().interp && frame_open_ && !drawn) LOG_FIRST(4, "interp: the frame is not drawn to the surface it shows, no in-between picture");
         if (drawn && between && steady && !prev_snaps_.empty() && inner_->HoldFrame(c.s1)) {
-            auto plan = pacer_.Plan({NowMs(), target_ms, sync, screen, replay_ms_, std::min(inner_->GpuMs(), target_ms)});
+            auto plan = pacer_.Plan({NowMs(), target_ms, sync, screen, replay_ms_, std::min(inner_->GpuMs(), target_ms),
+                                     std::min(inner_->ShowMs(), target_ms)});
             DropShots(true);
             matches_.clear();
             for (const app::Shot& shot : plan) {

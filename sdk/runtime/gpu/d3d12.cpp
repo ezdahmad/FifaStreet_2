@@ -401,7 +401,7 @@ struct DrawTextures {
     ID3D12Resource* res[4];
     bool rt[4] = {};            // stage samples a render target
     float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
-    float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
+    float wide[4] = {};         // texels per console texel of a target read into a smaller one, 0 otherwise
 };
 
 // a draw's four texture views, compared whole: two sets are the same only when every resource and view is
@@ -665,7 +665,8 @@ public:
     void EndFrame() override;
     void ShowPicture(int n) override;
     void DropPicture(int n) override;
-    double GpuMs() override { return gpu_ms_; }
+    double GpuMs() override { return timed_[0].ms; }
+    double ShowMs() override { return timed_[1].ms; }
     // done once the list being recorded, the next fence value, has run
     void GetReport(uint32_t report) override { reports_.push_back({report, counted_, fence_value_ + 1}); }
 
@@ -728,6 +729,7 @@ private:
     void DrawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_ADDRESS cb, uint32_t srv_slot,
                         std::optional<uint32_t> sampler_slot = {});
     ID3D12Resource* Feedback(Target& t) override;
+    ID3D12Resource* Halved(Target& t);
     unsigned samples_ = 1;
     unsigned RequestedSamples() const;
     void RasterTarget(Target& t);
@@ -1048,6 +1050,8 @@ private:
     struct Kept {
         Target t;
         bool used = false;
+        uint64_t drawn = 0;  // the drawing queue has finished it at this value of its fence
+        uint64_t shown = 0;  // the present queue has read it at this value of its own
     };
     std::vector<Kept> pictures_;  // finished, waiting for their time
     int held_ = -1;                   // the frame itself among them
@@ -1055,7 +1059,12 @@ private:
     int Keep(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, const Target& like);
     void Kick();
     void SwapLists();
+    void PutUp(Target* t, uint64_t drawn);
+    void WaitShown();
+    // Pictures go up on a queue of their own that the GPU serves first. On the drawing queue one had to wait for all
+    // of the next frame and its replays, handed over in one go: in a heavy scene most missed the refresh they were for.
     struct {
+        ComPtr<ID3D12CommandQueue> queue;
         ComPtr<ID3D12GraphicsCommandList> cl;
         ComPtr<ID3D12Fence> fence;
         uint64_t fence_value = 0;
@@ -1067,17 +1076,24 @@ private:
         Target* bound_ds = nullptr;
         uint64_t ring_resets = 0;
     } show_;
+    ComPtr<ID3D12Fence> drawing_;  // the drawing queue's fence, never swapped: the title's thread reads it at any time
     bool showing_ = false;
+    uint64_t shown_wait_ = 0;  // the next drawing waits for this value of the present fence: it writes over what went up then
     uint64_t upload_size_ = kUploadSize;
     uint32_t srv_base_ = 0, srv_per_ = kSrvCount / kFrames;
     ComPtr<ID3D12QueryHeap> stamp_heap_;
     ComPtr<ID3D12Resource> stamp_rb_;
     const uint64_t* stamps_ = nullptr;
     uint64_t stamp_hz_ = 0;
-    bool stamp_open_ = false;
-    uint32_t stamped_[kFrames] = {};
     uint32_t renders_ = 1;
-    double gpu_ms_ = 1;
+    struct Timed {
+        bool open = false;
+        uint32_t renders[kFrames] = {};  // 0: not measured
+        double ms = 0;
+    };
+    Timed timed_[2]{{.ms = 1}, {.ms = 0.2}};  // the drawing list, for each of a frame's renders, and the present list
+    uint64_t went_up_[32][2] = {};  // the GPU's clock before and after the latest presents
+    uint32_t went_up_n_ = 0;
     void TimeStamp(int which);
     void ReadStamps();
     // temporal anti-aliasing: the vendor's library, the back buffer's motion, reactive mask and depth beside it,
@@ -1210,6 +1226,12 @@ bool D3D12Backend::CreateDevice() {
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     if (!GraphicsOk(dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_)), "CreateCommandQueue")) return false;
+    qd.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
+    if (FAILED(dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&show_.queue)))) {
+        qd.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+        LOGR("d3d12: no high priority queue for pictures");
+        if (!GraphicsOk(dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&show_.queue)), "present queue")) return false;
+    }
     ComPtr<IDXGIFactory5> f5;
     BOOL tear = FALSE;
     if (SUCCEEDED(factory_.As(&f5))) f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tear, sizeof(tear));
@@ -1232,7 +1254,7 @@ bool D3D12Backend::CreateSwapChain(HWND hwnd) {
     sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     sd.Flags = tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
     ComPtr<IDXGISwapChain1> sc1;
-    if (HRESULT hr = factory_->CreateSwapChainForHwnd(queue_.Get(), hwnd, &sd, nullptr, nullptr, &sc1); FAILED(hr)) {
+    if (HRESULT hr = factory_->CreateSwapChainForHwnd(show_.queue.Get(), hwnd, &sd, nullptr, nullptr, &sc1); FAILED(hr)) {
         LOGE("d3d12: no swap chain: %08lX", (unsigned long)hr);
         return false;
     }
@@ -1310,6 +1332,7 @@ bool D3D12Backend::CreateFrames() {
         if (!GraphicsOk(f.upload->Map(0, nullptr, reinterpret_cast<void**>(&f.map)), "Map")) return false;
     }
     if (!GraphicsOk(dev_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)), "CreateFence")) return false;
+    drawing_ = fence_;
     for (auto& f : show_.frames) {
         if (!GraphicsOk(dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&f.alloc)), "CreateCommandAllocator")) return false;
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
@@ -1323,9 +1346,9 @@ bool D3D12Backend::CreateFrames() {
                                             IID_PPV_ARGS(&show_.cl)), "CreateCommandList")) return false;
     show_.cl->Close();
     // the GPU's time for a frame; without it a slow one is not noticed
-    D3D12_QUERY_HEAP_DESC sd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kFrames * 2, 0};
+    D3D12_QUERY_HEAP_DESC sd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kFrames * 4, 0};
     D3D12_HEAP_PROPERTIES rp{D3D12_HEAP_TYPE_READBACK};
-    D3D12_RESOURCE_DESC rd = BufferDesc(kFrames * 2 * sizeof(uint64_t));
+    D3D12_RESOURCE_DESC rd = BufferDesc(kFrames * 4 * sizeof(uint64_t));
     void* stamps = nullptr;
     if (SUCCEEDED(queue_->GetTimestampFrequency(&stamp_hz_)) &&
         SUCCEEDED(dev_->CreateCommittedResource(&rp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
@@ -1385,6 +1408,10 @@ void D3D12Backend::Begin() {
 void D3D12Backend::Submit(bool wait) {
     cl_->Close();
     ID3D12CommandList* lists[] = {cl_.Get()};
+    if (!showing_ && shown_wait_) {
+        queue_->Wait(show_.fence.Get(), shown_wait_);
+        shown_wait_ = 0;
+    }
     queue_->ExecuteCommandLists(1, lists);
     queue_->Signal(fence_.Get(), ++fence_value_);
     Frame& f = CurrentFrame();
@@ -1409,6 +1436,12 @@ void D3D12Backend::Flush() {
 
 void D3D12Backend::WaitFence(uint64_t value) {
     fence_->SetEventOnCompletion(value, event_);
+    WaitForSingleObject(event_, INFINITE);
+}
+
+// every picture handed over has gone up
+void D3D12Backend::WaitShown() {
+    show_.fence->SetEventOnCompletion(show_.fence_value, event_);
     WaitForSingleObject(event_, INFINITE);
 }
 
@@ -1486,6 +1519,7 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator 
     if (it->second.ms) CurrentFrame().garbage.push_back(it->second.ms);
     if (it->second.resolve_view != ~0u) free_dsv_.push_back(it->second.resolve_view);
     if (it->second.fb) CurrentFrame().garbage.push_back(it->second.fb);
+    if (it->second.half) CurrentFrame().garbage.push_back(it->second.half);
     if (main_ds_ == &it->second) main_ds_ = nullptr;
     targets_.erase(it);
 }
@@ -1892,7 +1926,8 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
     sv.Texture2D.MipLevels = 1;
     dev_->CreateShaderResourceView(src, &sv, Cpu(srv_heap_.Get(), slot, srv_inc_));
     sv.Format = kBgra;
-    dev_->CreateShaderResourceView(lut_.Get(), &sv, Cpu(srv_heap_.Get(), slot + 1, srv_inc_));
+    // only presents use the lookup, and they change it
+    dev_->CreateShaderResourceView(o.gamma ? lut_.Get() : nullptr, &sv, Cpu(srv_heap_.Get(), slot + 1, srv_inc_));
     uint32_t si = EnsureBlitSamplers();
     Alloc cb = Upload(256, 256);
     float c[8] = {uvrect[0], uvrect[1], uvrect[2], uvrect[3],
@@ -2027,6 +2062,16 @@ ID3D12Resource* D3D12Backend::Feedback(Target& t) {
     return t.fb.Get();
 }
 
+// a copy of a BGRA target at half its size, each texel the mean of four
+ID3D12Resource* D3D12Backend::Halved(Target& t) {
+    auto half = Shrink(t.res.Get(), t.state, t.fmt, t.w / 2, t.h / 2,
+                       {.into = t.half.Get(), .into_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE});
+    if (!half) return nullptr;
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    Transition(half.Get(), state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    return (t.half = std::move(half)).Get();
+}
+
 uint32_t SimpleState(const State& s, uint32_t method);
 VertexRecipe RecipeOf(const State& s, const Assembled& a, const DrawShaders& sh);
 
@@ -2084,6 +2129,11 @@ TexKind TextureKind(const TextureDesc& d) {
 }
 
 constexpr float kUpscaledMin = 1.01f;  // host texels per console texel past rounding: the target is upscaled
+constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wide tap averages
+constexpr float kHalvedTaps = 8;        // from this many taps across, a wide draw reads a copy at half the size
+
+// a wide tap's box, one bilinear tap for every two texels across
+float WideTaps(float wide) { return std::ceil(kGlowBoxTexels * wide * 0.5f); }
 
 ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, bool box,
                                                 DrawTextures& stages) {
@@ -2114,6 +2164,13 @@ ID3D12Resource* D3D12Backend::BindTargetTexture(const State& s, int stage, const
     Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     if (t.depth) info.shadow = ShadowDepthKind(d.format);
     info.kind = kTex2D;
+    // a quarter of the taps for the same box
+    if (WideTaps(stages.wide[stage]) >= kHalvedTaps && !ext_ && t.fmt == kBgra && t.w % 2 == 0 && t.h % 2 == 0) {
+        if (ID3D12Resource* half = Halved(t)) {
+            stages.wide[stage] /= 2;
+            return half;
+        }
+    }
     return t.res.Get();
 }
 
@@ -2321,6 +2378,7 @@ ID3D12Resource* D3D12Backend::BindTexture(const State& s, int stage, DrawTexture
         auto request = kernel::movieRequest.load();
         if (request && request != moviePath_) {
             if (movieImage_) CurrentFrame().garbage.push_back(std::move(movieImage_));
+            shown_wait_ = show_.fence_value;  // presents read it
             if (!movieStream_ || !warmedMovie_ || *request != *warmedMovie_)
                 movieStream_ = std::make_unique<MovieStream>(*request);
             warmedMovie_.reset();
@@ -2613,8 +2671,6 @@ void FillCombinerConstants(const State& s, DrawConstants& c) {
     Color(s.rs[kRsTextureFactor], c.tfactor);
 }
 
-constexpr float kGlowBoxTexels = 3.0f;  // console texels across the box each wide tap averages
-
 void D3D12Backend::FillTexelConstants(int i, const TextureDesc& d, const DrawTextures& stages, DrawConstants& c) {
     c.texsize[i][0] = float(d.width);
     c.texsize[i][1] = float(d.height);
@@ -2622,7 +2678,7 @@ void D3D12Backend::FillTexelConstants(int i, const TextureDesc& d, const DrawTex
     float k = stages.k[i];
     // a 3 console texel box per tap keeps the console chain's glow width and brightness
     if (stages.wide[i] > 0) {
-        float n = std::ceil(kGlowBoxTexels * stages.wide[i] * 0.5f);
+        float n = WideTaps(stages.wide[i]);
         c.spread[i][0] = kGlowBoxTexels / (n * float(d.width) * k);
         c.spread[i][1] = kGlowBoxTexels / (n * float(d.height) * k);
         c.spread[i][2] = n;
@@ -3595,13 +3651,7 @@ void D3D12Backend::ResizeSwap() {
     uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
     uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
     if (w == bb_w_ && h == bb_h_) return;
-    // Both lists may be ahead of the GPU with back buffers in them.
-    Submit(true);
-    if (!showing_) DeliverReports();
-    if (show_.fence_value) {
-        show_.fence->SetEventOnCompletion(show_.fence_value, event_);
-        WaitForSingleObject(event_, INFINITE);
-    }
+    Submit(true);  // only the present list has back buffers in it
     for (auto& b : bb_) b.Reset();
     HRESULT hr = swap_->ResizeBuffers(kFrames, w, h, DXGI_FORMAT_B8G8R8A8_UNORM,
                                       tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
@@ -3915,12 +3965,9 @@ void D3D12Backend::Present(const Surface& front) {
     } else if (g_capture.exchange(false) && CaptureOn()) {
         StartCapture();
     }
-    ResizeSwap();
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (t) Resolve(*t);
-    if (ramp_dirty_) UploadGammaRamp();
-    Transition(lut_.Get(), lut_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     if (t) presented_.insert(t->data);
     out_.state = out_t_.res ? out_t_.state : out_.state;
 
@@ -3950,22 +3997,18 @@ void D3D12Backend::Present(const Surface& front) {
     }
     if (t && UpActive() && main_ds_ && IsMain(t) && DepthToR32(*main_ds_, depth32_))
         if (Target* o = Upscale(*t, depth32_, mv_, mask_, jit_x_, jit_y_, 1.0f)) shown = o;
-    uint32_t bi = swap_->GetCurrentBackBufferIndex();
-    DrawFrame(shown, bi);
+    if (shown) Transition(shown->res.Get(), shown->state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     renders_ = 1;
     TimeStamp(1);
     Submit(false);
     DeliverReports();
-    auto perf_swap = PerfClock::now();
-    CheckPresent(dev_.Get(), SwapPresent());
-    g_perf.swap += PerfMs(perf_swap);
-
+    PutUp(shown, fence_value_);
+    shown_wait_ = show_.fence_value;
     presents_++;
     presents_seen_.store(presents_);
     frame_++;
     ReleaseOldTextures();
     ResetFrame();
-    CountFps();
     if (diag::Perf()) LogPerf();
     ApplySettings();
 }
@@ -4147,17 +4190,22 @@ int D3D12Backend::Keep(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, const 
         D3D12_RESOURCE_DESC have = p.t.res->GetDesc();
         return have.Width == d.Width && have.Height == d.Height && have.Format == d.Format;
     };
+    // the free one that went up longest ago: the latest may still be on its way
     size_t at = pictures_.size();
     for (size_t i = 0; i < pictures_.size(); i++) {
         if (pictures_[i].used) continue;
+        if (at < pictures_.size()) {
+            const bool a = fits(pictures_[i]), b = fits(pictures_[at]);
+            if (a != b ? b : pictures_[i].shown >= pictures_[at].shown) continue;
+        }
         at = i;
-        if (fits(pictures_[i])) break;
     }
     if (at == pictures_.size()) {
         if (at >= 24) return -1;
         pictures_.emplace_back();
     }
     Kept& p = pictures_[at];
+    shown_wait_ = std::max(shown_wait_, p.shown);
     if (!fits(p)) {
         if (p.t.res) Release(p.t.res);
         p.t = Target{};
@@ -4173,6 +4221,7 @@ int D3D12Backend::Keep(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, const 
     p.t.gw = like.gw;
     p.t.gh = like.gh;
     p.used = true;
+    p.drawn = fence_value_ + 1;
     Transition(res, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     Transition(p.t.res.Get(), p.t.state, D3D12_RESOURCE_STATE_COPY_DEST);
     cl_->CopyResource(p.t.res.Get(), res);
@@ -4268,15 +4317,18 @@ int D3D12Backend::KeepHeld() {
     held_ok_ = false;
     Target t = pictures_[size_t(held_)].t;
     DumpPresented(t, "real");
-    int n = held_;
+    bool moved = t.state != pictures_[size_t(held_)].t.state;
+    int n = -1;
     if (held_up_ && UpActive()) {
         n = Finish(t, held_depth_, held_mv_, held_mask_, held_jit_x_, held_jit_y_, 1, true);
-        pictures_[size_t(held_)].t.state = t.state;
-        if (n >= 0) pictures_[size_t(held_)].used = false;
-        else n = held_;
+        moved = true;
     }
-    Transition(pictures_[size_t(held_)].t.res.Get(), pictures_[size_t(held_)].t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    return n;
+    Kept& held = pictures_[size_t(held_)];
+    held.t.state = t.state;
+    if (n >= 0) held.used = false;
+    if (moved) held.drawn = fence_value_ + 1;  // this list still changes its state
+    Transition(held.t.res.Get(), held.t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    return n >= 0 ? n : held_;
 }
 
 void D3D12Backend::EndFrame() {
@@ -4299,6 +4351,7 @@ void D3D12Backend::EndFrame() {
 // The present list has its own allocators, uploads, views and fence, so a picture can go up between two draws of the
 // next frame without touching that frame's list. Swapped in, every helper records into it.
 void D3D12Backend::SwapLists() {
+    std::swap(queue_, show_.queue);
     std::swap(cl_, show_.cl);
     std::swap(fence_, show_.fence);
     std::swap(fence_value_, show_.fence_value);
@@ -4316,9 +4369,17 @@ void D3D12Backend::SwapLists() {
 void D3D12Backend::ShowPicture(int n) {
     if (n < 0 || size_t(n) >= pictures_.size() || !pictures_[size_t(n)].used) return;
     PerfScope perf_present{g_perf.present};
+    Kept& picture = pictures_[size_t(n)];
+    PutUp(&picture.t, picture.drawn);
+    picture.shown = show_.fence_value;
+}
+
+// Draws a finished picture to the screen, or black without one, once the drawing queue's fence has reached `drawn`.
+void D3D12Backend::PutUp(Target* t, uint64_t drawn) {
     SwapLists();
     Frame& f = CurrentFrame();
     if (f.fence && fence_->GetCompletedValue() < f.fence) WaitFence(f.fence);
+    ReadStamps();
     f.alloc->Reset();
     f.garbage.clear();
     f.used = 0;
@@ -4326,11 +4387,13 @@ void D3D12Backend::ShowPicture(int n) {
     cl_->Reset(f.alloc.Get(), nullptr);
     Begin();
     ResizeSwap();
+    TimeStamp(0);
     if (ramp_dirty_) UploadGammaRamp();
     Transition(lut_.Get(), lut_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    Target& t = pictures_[size_t(n)].t;
-    DrawFrame(&t, swap_->GetCurrentBackBufferIndex());
-    Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    DrawFrame(t, swap_->GetCurrentBackBufferIndex());
+    if (t) Transition(t->res.Get(), t->state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    TimeStamp(1);
+    queue_->Wait(show_.fence.Get(), drawn);
     Submit(false);
     auto perf_swap = PerfClock::now();
     CheckPresent(dev_.Get(), SwapPresent());
@@ -4340,30 +4403,42 @@ void D3D12Backend::ShowPicture(int n) {
     CountFps();
 }
 
-// Only the present list and later frames touch it, both after this on the queue.
+// Only the present list and later frames touch it. A later one that takes its place waits for that list.
 void D3D12Backend::DropPicture(int n) {
     if (n >= 0 && size_t(n) < pictures_.size()) pictures_[size_t(n)].used = false;
 }
 
-// the GPU's clock at a frame's first command and after its last; read when the frame's slot comes round again
+// the GPU's clock at a list's first command and after its last; read when the frame's slot comes round again
 void D3D12Backend::TimeStamp(int which) {
-    if (!stamp_heap_ || showing_ || (which && !stamp_open_)) return;
-    stamp_open_ = !which;
-    UINT at = UINT(frame_ % kFrames) * 2 + UINT(which);
+    Timed& list = timed_[showing_];
+    if (!stamp_heap_ || (which && !list.open)) return;
+    list.open = !which;
+    UINT at = UINT(frame_ % kFrames + (showing_ ? kFrames : 0)) * 2 + UINT(which);
     cl_->EndQuery(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at);
     if (which) {
         cl_->ResolveQueryData(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at - 1, 2, stamp_rb_.Get(), (at - 1) * 8);
-        stamped_[frame_ % kFrames] = ring_resets_ == frame_resets_ ? renders_ : 0;
+        list.renders[frame_ % kFrames] = showing_ ? 1 : ring_resets_ == frame_resets_ ? renders_ : 0;
     }
 }
 
 void D3D12Backend::ReadStamps() {
-    uint32_t& renders = stamped_[frame_ % kFrames];
+    Timed& list = timed_[showing_];
+    uint32_t& renders = list.renders[frame_ % kFrames];
     if (!renders || !stamps_) return;
-    const uint64_t* t = stamps_ + (frame_ % kFrames) * 2;
+    const uint64_t* t = stamps_ + (frame_ % kFrames + (showing_ ? kFrames : 0)) * 2;
     if (t[1] > t[0] && stamp_hz_) {
-        double ms = double(t[1] - t[0]) * 1000 / double(stamp_hz_) / renders;
-        if (ms < 100) gpu_ms_ += (ms - gpu_ms_) * 0.1;
+        uint64_t took = t[1] - t[0];
+        if (showing_) {
+            std::copy_n(t, 2, went_up_[went_up_n_++ % std::size(went_up_)]);
+        } else {
+            // the drawing stood still while a picture went up
+            for (const auto& up : went_up_) {
+                const uint64_t from = std::max(t[0], up[0]), to = std::min(t[1], up[1]);
+                if (to > from) took -= std::min(took, to - from);
+            }
+        }
+        double ms = double(took) * 1000 / double(stamp_hz_) / renders;
+        if (ms < 100) list.ms += (ms - list.ms) * 0.1;
     }
     renders = 0;
 }
@@ -4407,6 +4482,7 @@ void D3D12Backend::ApplySettings() {
         samples_ = samples;
         LOGR("AA: %s, %u raster samples", app::video::AaName(app::Get()).c_str(), samples_);
         Flush();
+        WaitShown();
         for (auto& [key, tg] : targets_) {
             (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
             if (tg.resolve_view != ~0u) free_dsv_.push_back(tg.resolve_view);
@@ -4483,7 +4559,7 @@ bool D3D12Backend::DeliverLate(uint32_t data) {
     auto it = late_.find(data);
     if (it == late_.end()) return false;
     Late& l = it->second;
-    uint64_t done = fence_->GetCompletedValue();
+    uint64_t done = drawing_->GetCompletedValue();
     uint64_t now = presents_seen_.load();
     int best = -1;
     for (int i = 0; i < kFrames; i++) {
