@@ -41,6 +41,12 @@ public:
     // count, GetReport writes it to a 16 byte report once the GPU is past those draws; without them it stays pending
     virtual void ClearReport() {}
     virtual void GetReport(uint32_t /*report*/) {}
+    // any thread: the pixels this report counted when it last finished, 0 when that is long ago or never
+    virtual uint32_t LastReport(uint32_t /*report*/) { return 0; }
+
+    // any thread: the title made this shader and may draw with it later
+    virtual void Prepare(const VertexShader&) {}
+    virtual void Prepare(const PixelShader&) {}
 
     // Frame interpolation (render thread). HoldFrame keeps the finished frame. Each BeginReplay to EndReplay runs its
     // draws again with the state `weight` of the way from the frame before, and keeps that picture. KeepHeld makes a

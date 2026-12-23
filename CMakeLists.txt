@@ -51,6 +51,8 @@ file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/resources/fonts")
 foreach(font fonts.big widescrn.big startup.bgra)
     configure_file("resources/fonts/${font}" "resources/fonts/${font}" COPYONLY)
 endforeach()
+# the pipelines to make before a first run needs them
+configure_file(resources/pipelines.bin resources/pipelines.bin COPYONLY)
 
 # Remade performance overlay and Windows counters
 enable_language(RC)

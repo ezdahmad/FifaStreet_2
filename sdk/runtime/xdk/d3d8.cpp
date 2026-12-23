@@ -465,13 +465,14 @@ HLE_STDCALL(D3D_SetFence, 1) {
 }
 // GetVisibilityTestResult(index, result, time): the 16 byte report EndVisibilityTest asked the GPU for, from the
 // device's tables of 256, D3DERR_TESTINCOMPLETE until it is written. The renderer hands the frame's work to the GPU
-// and writes the reports at present, so a title waiting for one inside the frame waited forever (FIFA Street 2 spins
-// on one when a gamebreaker shot starts): a pending report asked for again and again sends the work so far to the
-// GPU and waits for it. A title asking once a frame never gets there.
+// and writes the reports at present, so a title waiting for one inside the frame would wait forever: FIFA Street 2
+// spins on one in every frame of a gamebreaker shot, for how much of a glow is in view. Waiting for the GPU there
+// stops the game and takes the frame's in-between pictures away, so a report asked for again and again answers with
+// its last result, a frame or two old, or 0 before the first. A title asking once a frame gets the exact one.
 HLE_STDCALL(D3DDevice_GetVisibilityTestResult, 3) {
     constexpr uint32_t kTestIncomplete = 0x88760828;
     constexpr uint32_t kCount = 8, kStatus = 12, kPending = 0xFFFFFFFF;  // EndVisibilityTest marks the status pending
-    constexpr uint32_t kAsksBeforeFlush = 32;
+    constexpr uint32_t kAsksBeforeLast = 32;
     if (XDK_CDevice_Reports == xdk::kUnknown) {
         LOG_FIRST(1, "d3d: GetVisibilityTestResult needs CDevice_Reports in the XDK layout");
         return kTestIncomplete;
@@ -482,13 +483,17 @@ HLE_STDCALL(D3DDevice_GetVisibilityTestResult, 3) {
         static uint32_t waited = 0, asks = 0;
         asks = report == waited ? asks + 1 : 1;
         waited = report;
-        if (asks < kAsksBeforeFlush) return kTestIncomplete;
-        {
-            std::lock_guard<std::recursive_mutex> lock(g_lock);
-            if (g_backend) g_backend->Flush();
+        if (asks < kAsksBeforeLast) return kTestIncomplete;
+        asks = 0;
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        const uint32_t pixels = g_backend ? g_backend->LastReport(report) : 0;
+        LOG_FIRST(8, "d3d: visibility test %X waited for inside the frame, answered with %u pixels", index, pixels);
+        if (a[1]) W32(a[1], pixels);
+        if (a[2]) {
+            W32(a[2], R32(report));
+            W32(a[2] + 4, R32(report + 4));
         }
-        if (R32(report + kStatus) == kPending) return kTestIncomplete;
-        LOG_FIRST(4, "d3d: visibility test %X waited for inside the frame, delivered by a flush", index);
+        return 0;
     }
     if (a[1]) W32(a[1], R32(report + kCount));
     if (a[2]) {
@@ -918,6 +923,7 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
     uint32_t rec = mem::AllocSystem(16, 16);
     vs->handle = rec | 1;
     g_vs[vs->handle] = vs;
+    if (g_backend) g_backend->Prepare(*vs);
     W32(out, vs->handle);
     LOG_FIRST(64, "d3d: vertex shader %08X, %zu decl tokens, %zu instructions, type %X", vs->handle, vs->decl.size(),
               vs->program.size() / 4, vs->program_type);
@@ -1134,6 +1140,7 @@ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
     uint32_t rec = mem::AllocSystem(16, 16);
     ps->handle = rec;
     g_ps[rec] = ps;
+    if (g_backend) g_backend->Prepare(*ps);
     W32(a[1], rec);
     return 0;
 }
@@ -1160,6 +1167,7 @@ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
             ps = std::make_shared<gpu::PixelShader>();
             ps->handle = a[0];
             std::memcpy(ps->def, def, sizeof(ps->def));
+            if (g_backend) g_backend->Prepare(*ps);
         }
         g_state.ps = ps;
     } else {

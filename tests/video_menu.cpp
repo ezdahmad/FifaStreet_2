@@ -30,6 +30,14 @@ int main(){
     checkSize(gpu::RasterDimensions(640, 480, 1.5f, false), 960, 720);
     checkSize(gpu::RasterDimensions(640, 480, 1.5f, true), 1280, 720);
     checkSize(gpu::RasterDimensions(256, 256, 1.5f, false), 384, 384);
+    assert(gpu::GlowScale(6.75f) == 3.375f && gpu::GlowScale(4.5f) == 2.25f && gpu::GlowScale(2.25f) == 2.25f);
+    for (float scale = 0.5f; scale < 20; scale += 0.125f) {
+        // console pixels at the right edge no host pixel's centre is covered in
+        const auto strip = [](float s) { return std::round(0.53125f * s) / s; };
+        const float glow = gpu::GlowScale(scale);
+        assert(glow == scale || (glow >= 2 && glow <= 4 && glow < scale));
+        assert(std::fabs(strip(glow) - strip(scale)) < 1e-5f);
+    }
     using namespace app;
     using namespace app::video;
     // An oversized setting from another display must not overwrite the saved mode.

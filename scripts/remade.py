@@ -5,6 +5,11 @@ import re
 import shutil
 import zipfile
 
+try:
+    from scripts import pipelines
+except ImportError:  # run as a script
+    import pipelines
+
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = '2.3.2'
 TEXTURE_VERSION = '2.2.0'
@@ -190,10 +195,14 @@ def package(stage, output, hd_mods=None, compiler=None):
         include('ffmpeg/' + name, stage / 'ffmpeg' / name)
     for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/fs2-1.jpg', 'docs/fs2-2.jpg', 'docs/Player-guide.md', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
         include(name, ROOT / name)
-    for name in ('resources/fonts/fonts.big', 'resources/fonts/widescrn.big', 'resources/fonts/startup.bgra'):
+    for name in ('resources/fonts/fonts.big', 'resources/fonts/widescrn.big', 'resources/fonts/startup.bgra',
+                 'resources/pipelines.bin'):
         include(name, ROOT / name)
     if files['resources/fonts/startup.bgra'].stat().st_size != 2048 * 824 * 4:
         raise ValueError('Invalid startup font dimensions')
+    # recipes only: compiled shaders come from the game
+    if any(kind > pipelines.PIPELINE for kind, _ in pipelines.read(files['resources/pipelines.bin'])[1]):
+        raise ValueError('The pipeline list holds compiled shaders')
     include('INSTALL.txt', ROOT / 'scripts/release/INSTALL.txt')
     include('licenses/SMAA.txt', ROOT / 'sdk/runtime/gpu/smaa/LICENSE.txt')
     licenses = stage / 'licenses'

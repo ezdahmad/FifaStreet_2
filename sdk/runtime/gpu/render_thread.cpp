@@ -235,6 +235,10 @@ public:
         cur_->cmds.push_back(c);
     }
 
+    uint32_t LastReport(uint32_t report) override { return inner_->LastReport(report); }
+    void Prepare(const VertexShader& vs) override { inner_->Prepare(vs); }
+    void Prepare(const PixelShader& ps) override { inner_->Prepare(ps); }
+
     uint32_t Fence() override { return uint32_t(cur_->id); }
     bool FencePending(uint32_t fence) override { return fence > done_.load(); }
     void WaitFence(uint32_t fence) override { Wait(fence, WaitFor::Fence, "fence"); }

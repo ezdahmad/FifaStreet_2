@@ -37,6 +37,15 @@ struct PixelKey {
     bool operator==(const PixelKey& o) const;
 };
 
+// the part of a PixelKey the title's own pixel shader gives, from its D3DPIXELSHADERDEF
+struct Combiners {
+    uint32_t count = 0, rgb_in[8] = {}, rgb_out[8] = {}, a_in[8] = {}, a_out[8] = {}, final_abcd = 0, final_efg = 0;
+    uint32_t dot_mapping = 0, input_texture = 0, compare_mode = 0;
+};
+Combiners CombinersOf(const uint32_t* def);
+void SetCombiners(PixelKey& k, const Combiners& c);
+Combiners TakeCombiners(PixelKey& k);  // zeroed in the key
+
 uint64_t Hash(const void* p, size_t n, uint64_t h = 1469598103934665603ull);
 
 PixelKey MakePixelKey(const State& s, const TexInfo tex[4]);

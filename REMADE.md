@@ -36,7 +36,7 @@ The runtime reads default.xbe from the ISO or extracted files. The recompiler va
 
 Keep the generated DLL and build identity together. Use a fresh folder for new releases. The optional FS2_START_AFTER_BUILD environment variable skips the final Start prompt during automated tests.
 
-Compile tests/memory.cpp, tests/identity.cpp, tests/maintenance.cpp and tests/pacing.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Compile tests/integrity.cpp the same way, link it with advapi32 and pass it a release folder that has finished its first launch. It checks the release pins. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
+Compile tests/memory.cpp, tests/identity.cpp, tests/maintenance.cpp, tests/pacing.cpp and tests/records.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Compile tests/integrity.cpp the same way, link it with advapi32 and pass it a release folder that has finished its first launch. It checks the release pins. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
 
 ## 1.3 checks
 
@@ -72,6 +72,16 @@ Use F11 to preview anti-aliasing. Check the default MSAA 4x setting, the fallbac
 - V7 interpolates marker geometry and projected shadows and avoids using the same previous draw twice. Use 60 base FPS with frame interpolation on. Test sprinting, Gamebreaker and goals in Marseille. Check Trick Book, Controls and match exit with the 4× fonts enabled.
 - The first enabled mod still wins. Check the game log for conflicting fe and ig archives. Keep the merged HUD pack above the packs it incorporates. Rebuild it after changing those packs. The runtime reports overrides and mismatched index providers without combining archives.
 - The runtime scales recognized stock APT layouts in memory. The two HUD atlases ship in resources/fonts. Explicit mod files take priority. The generated game DLL, ISO, optional texture mods and saves stay local.
+
+## Shaders and pipelines
+
+Making a shader or pipeline inside a frame stops the game, so they are made ahead on background threads.
+
+- `resources/pipelines.bin` lists the pipelines the game is known to need. It names the game's shaders by hash and holds none of their code. The game completes each entry once it has loaded that shader, for the current resolution, anti-aliasing and upscaler.
+- `pipelines.cache` beside the EXE (in the launcher's cache folder there) adds what this player's runs needed, with the compiled shaders. It is safe to delete, stays local and must never be shipped. Damage costs only the records behind it.
+- To extend the list, play the missing scenes, then run `py -3 scripts/pipelines.py <game folder>`. Raise `kRecipeVersion` in `sdk/runtime/gpu/pipeline_builder.inc` when a recipe field changes meaning, and rebuild the list with `--fresh`.
+- With `FS2_LOG=1` and `XBE_PERF=1` in a developer build, the log counts the shaders and pipelines a frame had to wait for. After startup, a first launch must show none at a Gamebreaker.
+- The game waits inside the frame for a visibility test during a Gamebreaker shot. It gets the last finished count. The log must not show a flush wait there.
 
 ## Pull upstream changes
 

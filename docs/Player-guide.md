@@ -70,7 +70,7 @@ To disable a pack, put `#` at the start of its line and restart. To test without
 
 Keep the menu and HUD files together. If you are upgrading from the separate `HD Menu Textures 2x` and `HD HUD Textures 2x` packs, disable both old entries before enabling `HD Texture Mod`. The pack changes 2D artwork and opening videos. Player models are unchanged.
 
-Keep `resources/fonts/` beside the executable even when mods are disabled. It contains the built-in HUD fonts.
+Keep `resources/fonts/` beside the executable even when mods are disabled. It contains the built-in HUD fonts. Keep `resources/pipelines.bin` too. It lets the game prepare its graphics before they are needed. The game adds to `pipelines.cache` as you play. You can delete that file at any time.
 
 ### HD Cinematics
 

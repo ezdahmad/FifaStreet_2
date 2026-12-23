@@ -638,6 +638,53 @@ void PassMissingTexture(uint32_t* f) {
 
 }  // namespace
 
+Combiners CombinersOf(const uint32_t* d) {
+    Combiners c;
+    // D3DPIXELSHADERDEF dwords: alpha inputs 0, final 8 and 9, alpha outputs 26, rgb inputs 34, compare mode 42, rgb outputs 45, count 53, dot mapping 55, input texture 56
+    c.count = d[53];
+    for (int i = 0; i < 8; i++) {
+        c.a_in[i] = d[i];
+        c.a_out[i] = d[26 + i];
+        c.rgb_in[i] = d[34 + i];
+        c.rgb_out[i] = d[45 + i];
+    }
+    c.final_abcd = d[8];
+    c.final_efg = d[9];
+    c.dot_mapping = d[55];
+    c.input_texture = d[56];
+    c.compare_mode = d[42];
+    return c;
+}
+
+void SetCombiners(PixelKey& k, const Combiners& c) {
+    k.count = c.count;
+    std::memcpy(k.rgb_in, c.rgb_in, sizeof(k.rgb_in));
+    std::memcpy(k.rgb_out, c.rgb_out, sizeof(k.rgb_out));
+    std::memcpy(k.a_in, c.a_in, sizeof(k.a_in));
+    std::memcpy(k.a_out, c.a_out, sizeof(k.a_out));
+    k.final_abcd = c.final_abcd;
+    k.final_efg = c.final_efg;
+    k.dot_mapping = c.dot_mapping;
+    k.input_texture = c.input_texture;
+    k.compare_mode = c.compare_mode;
+}
+
+Combiners TakeCombiners(PixelKey& k) {
+    Combiners c;
+    c.count = k.count;
+    std::memcpy(c.rgb_in, k.rgb_in, sizeof(c.rgb_in));
+    std::memcpy(c.rgb_out, k.rgb_out, sizeof(c.rgb_out));
+    std::memcpy(c.a_in, k.a_in, sizeof(c.a_in));
+    std::memcpy(c.a_out, k.a_out, sizeof(c.a_out));
+    c.final_abcd = k.final_abcd;
+    c.final_efg = k.final_efg;
+    c.dot_mapping = k.dot_mapping;
+    c.input_texture = k.input_texture;
+    c.compare_mode = k.compare_mode;
+    SetCombiners(k, {});
+    return c;
+}
+
 PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
     PixelKey k;
     std::memset(&k, 0, sizeof(k));
@@ -648,18 +695,8 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
     k.flat = s.simple[kMShadeMode >> 2] == 0x1D00;  // D3DSHADE_FLAT
     k.two_sided = s.rs[kRsTwoSidedLighting] != 0;
     if (s.ps) {
-        const uint32_t* d = s.ps->def;
         k.programmable = 1;
-        // D3DPIXELSHADERDEF dwords: alpha inputs 0, final 8 and 9, alpha outputs 26, rgb inputs 34, compare mode 42, rgb outputs 45, count 53, dot mapping 55, input texture 56
-        k.count = d[53];
-        for (int i = 0; i < 8; i++) {
-            k.a_in[i] = d[i];
-            k.a_out[i] = d[26 + i];
-            k.rgb_in[i] = d[34 + i];
-            k.rgb_out[i] = d[45 + i];
-        }
-        k.final_abcd = d[8];
-        k.final_efg = d[9];
+        SetCombiners(k, CombinersOf(s.ps->def));
         // the stage modes follow the bound textures, as D3D's lazy shader stage setup does
         uint32_t modes = s.rs[kRsPsTextureModes];
         for (int i = 0; i < 4; i++) {
@@ -670,9 +707,6 @@ PixelKey MakePixelKey(const State& s, const TexInfo tex[4]) {
             else if (m == 0xD || m == 0xE) m = t.kind == kTexCube ? 0xE : 0xD;
             k.tex_modes |= m << (i * 5);
         }
-        k.dot_mapping = d[55];
-        k.input_texture = d[56];
-        k.compare_mode = d[42];
         return k;
     }
     // the console's stages divide by q; a vertex program's q is its own
