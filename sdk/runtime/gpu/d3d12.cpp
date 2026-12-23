@@ -1009,10 +1009,12 @@ private:
     void CopyAux(Aux& from, Aux& to);
     bool DepthToR32(Target& ds, Aux& out);
     Target* Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask, float jx, float jy, float motion_scale);
+    void UpscalerFailed();
     void NextJitter();
     std::unique_ptr<Upscaler> up_;
     std::string up_key_;          // kind, mode and sizes the library was made for
     bool up_failed_ = false;      // made for up_key_ and failed: not tried again until the settings change
+    unsigned up_bad_ = 0;         // dispatches failed in a row
     std::unordered_set<uint32_t> presented_;  // guest data of surfaces the title presented: its back buffers
     bool motion_draw_ = false;    // the draw renders into the back buffer with motion vectors
     uint64_t aux_frame_ = ~0ull;  // the motion and mask targets were cleared for this frame_
@@ -3638,8 +3640,16 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
 // vrr: up as soon as it is ready, the pacing is the game's (app::Pace) and the in-between frame's own timer; a
 // variable refresh display follows, any other may tear. Off, vsync waits for the screen.
 HRESULT D3D12Backend::SwapPresent() {
-    bool wait = !app::Get().vrr && app::Get().vsync;
-    return swap_->Present(wait ? 1 : 0, !wait && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    const app::Settings& s = app::Get();
+    bool sync = !s.vrr && s.vsync;
+    bool wait = sync && !(s.interp && app::PairFrames(s, app::RefreshRate()) == app::Pairing::Latest);
+    UINT interval = wait ? 1 : 0;
+#ifdef FS2_STABILITY_TESTS
+    // every second refresh: a screen half as fast
+    static const bool slow = std::getenv("FS2_TEST_SLOW_SCREEN") != nullptr;
+    if (slow && wait) interval = 2;
+#endif
+    return swap_->Present(interval, !sync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
 }
 
 void D3D12Backend::ReleaseOldTextures() {
@@ -3866,14 +3876,33 @@ void D3D12Backend::NextJitter() {
     jit_y_ = halton(jitter_n_, 3) - 0.5f;
 }
 
+// The menu's trial puts the last settings back. A saved upscaler that cannot run is turned off for this session, so
+// that render scale and anti-aliasing work again instead of a small picture without either.
+void D3D12Backend::UpscalerFailed() {
+    up_bad_ = 0;
+    if (app::video::deadline) {
+        up_failed_ = true;
+        return;
+    }
+    std::lock_guard lock(app::UiLock());
+    LOGR("d3d12: %s turned off for this session", app::Get().upscaler.c_str());
+    app::Get().upscaler = "off";
+    up_failed_ = false;
+    up_key_.clear();
+}
+
 // the library over the frame's inputs into out_, a target BlitFrame shows; null when it can't
 Target* D3D12Backend::Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask, float jx, float jy,
                               float motion_scale) {
     const app::Settings& set = app::Get();
+    const bool frame = color.gw == guest_w_ && color.gh == guest_h_;
+    // drawn before a settings change: shown as it is, not worth making the library for one picture of the old size
+    const auto now_size = RasterDimensions(color.gw, color.gh, app::RenderScale(guest_h_), frame && WideFrame());
+    if (color.w != now_size.w || color.h != now_size.h) return nullptr;
     // the output at the console picture's full scale on this output; the render is its mode's share of it
     float full = float(app::Output().height) / float(guest_h_);
     const auto [ow, oh] = RasterDimensions(color.gw, color.gh, full,
-                                            wide_frame_ && color.gw == guest_w_ && color.gh == guest_h_);
+                                            wide_frame_ && frame);
     char key[160];
     snprintf(key, sizeof(key), "%s %s %ux%u %ux%u", set.upscaler.c_str(), set.upscaler_mode.c_str(), color.w, color.h, ow, oh);
     if (up_key_ != key) {
@@ -3882,9 +3911,9 @@ Target* D3D12Backend::Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask,
         up_key_ = key;
         std::string error;
         up_ = CreateUpscaler(set.upscaler, set.upscaler_mode, dev_.Get(), queue_.Get(), color.w, color.h, ow, oh, error);
-        up_failed_ = !up_;
         if (up_) LOGR("d3d12: %s anti-aliasing, %ux%u to %ux%u", up_->Name(), color.w, color.h, ow, oh);
         else LOGE("d3d12: %s anti-aliasing unavailable: %s", set.upscaler.c_str(), error.c_str());
+        if (!up_) UpscalerFailed();
         Begin();
     }
     if (!up_ || !EnsureAux(out_, DXGI_FORMAT_R8G8B8A8_UNORM, ow, oh, false, true)) return nullptr;
@@ -3919,10 +3948,11 @@ Target* D3D12Backend::Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask,
     // the library leaves its own pipeline and heaps bound
     Begin();
     if (!ok) {
-        if (app::video::deadline) up_failed_ = true;
         LOG_FIRST(4, "d3d12: %s dispatch failed", up_->Name());
+        if (app::video::deadline || ++up_bad_ >= 8) UpscalerFailed();
         return nullptr;
     }
+    up_bad_ = 0;
     Transition(out_.res.Get(), out_.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     out_t_ = Target{};
     out_t_.res = out_.res;
@@ -4028,6 +4058,7 @@ void D3D12Backend::PresentHeld() {
     frame_++;
     ResetFrame();
     CountFps();
+    ApplySettings();  // the menu may have changed them over this picture
 }
 
 void D3D12Backend::ApplySettings() {

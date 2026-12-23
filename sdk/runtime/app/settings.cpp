@@ -56,6 +56,15 @@ void Load() {
     s.anti_aliasing = t["anti_aliasing"].value_or(s.anti_aliasing);
     s.upscaler = t["upscaler"].value_or(s.upscaler);
     s.upscaler_mode = t["upscaler_mode"].value_or(s.upscaler_mode);
+    // An unknown name would leave the game without any anti-aliasing.
+    auto known = [](std::string& v, std::initializer_list<const char*> names, const char* fallback) {
+        if (std::find(names.begin(), names.end(), v) == names.end()) v = fallback;
+    };
+    known(s.anti_aliasing, {"off", "smaa", "msaa2", "msaa4", "msaa8"}, "msaa4");
+    known(s.upscaler, {"off", "dlss", "fsr", "xess"}, "off");
+    known(s.upscaler_mode, {"native", "quality", "balanced", "performance"}, "native");
+    s.render_percent = std::clamp<uint32_t>(s.render_percent, 50, 200);
+    s.aniso = std::min<uint32_t>(s.aniso, 16);
     // Older builds stored DLAA as native DLSS. Keep native resolution without temporal AA.
     if (s.upscaler == "dlss" && s.upscaler_mode != "quality" && s.upscaler_mode != "balanced" &&
         s.upscaler_mode != "performance") {

@@ -15,7 +15,7 @@ Widescreen mode renders at 16:9 internally. With upscaling off, a 4K display use
 Open **Options** > **Options** > **Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Select **Apply & Save** with **A** or **Enter** to preview your changes. Press the same button again within 15 seconds to save. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
 
 - Choose windowed, borderless or fullscreen and a resolution supported by your monitor. Borderless keeps the desktop mode.
-- Switch between 60 and 120 FPS with frame interpolation. VRR overrides VSync and needs adaptive sync enabled on your display.
+- Switch between 60 and 120 FPS with frame interpolation. With VSync on, the extra frames need a screen of 90 Hz or more, and 120 Hz shows all of them. Slower screens stay at 60 FPS. VRR overrides VSync and needs adaptive sync enabled on your display.
 - **Anti-Aliasing** defaults to **MSAA 4x**. If your GPU lacks the selected level, the game uses the next lower one it supports, then **Off**. Try **MSAA 8x** for smoother edges, or **SMAA 1x** for lower GPU load. Higher MSAA settings use more graphics memory. Use the preview to check compatibility.
 - When an upscaler is active, it handles anti-aliasing. Set **Upscaler** to **Off** to choose a separate anti-aliasing mode.
 - Adjust render scale and anisotropic filtering. On compatible hardware, try DLSS, FSR or XeSS. Upscaler quality controls render scale when enabled. FSR also has a sharpness setting.

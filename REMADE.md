@@ -52,7 +52,7 @@ With upscaling off, check the display log for 3840 x 2160 at 4K and 5760 x 3240 
 
 The loading and graphics fixes adapt [upstream v1.0.20](https://github.com/otavix010/fifa-street-2-pc/releases/tag/v1.0.20). Regenerate the hook exports and import library after changing `config/game.toml`. Ship the matching configuration inside `compiler.zip`.
 
-For isolated developer builds, define `FS2_STABILITY_TESTS`. Set `FS2_TEST_QUEUE_GAP=40` to delay the file callbacks during match loading. Check that the game waits and enters the match. In separate runs, set `FS2_TEST_NO_DEVICE=1` or `FS2_TEST_GPU_LOST=1` to check startup and presentation error dialogs. The latter simulates a failed presentation without resetting the physical GPU.
+For isolated developer builds, define `FS2_STABILITY_TESTS`. Set `FS2_TEST_QUEUE_GAP=40` to delay the file callbacks during match loading. Check that the game waits and enters the match. In separate runs, set `FS2_TEST_NO_DEVICE=1` or `FS2_TEST_GPU_LOST=1` to check startup and presentation error dialogs. The latter simulates a failed presentation without resetting the physical GPU. On a screen of 120 Hz or more, set `FS2_TEST_SLOW_SCREEN` to half its refresh rate and check that the pacing lines in the log stay near 60 FPS with VSync and interpolation on.
 
 ## Graphics checks for 2.2.0
 

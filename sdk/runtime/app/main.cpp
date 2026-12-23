@@ -15,6 +15,7 @@
 #include <timeapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cwchar>
@@ -343,13 +344,11 @@ std::recursive_mutex& UiLock() {
 void ApplyDisplay() { PostMessageW(g_hwnd, kApplyDisplay, 0, 0); }
 void OpenGameWindow(bool apply) { SendMessageW(g_hwnd, kOpenWindow, apply, 0); }
 
-namespace {
-
 // the game window's monitor's refresh rate, read again each second (a mode change, a move to another monitor); 0
 // when unreadable
 uint32_t RefreshRate() {
-    static uint32_t rate = 0;
-    static ULONGLONG next = 0;
+    static std::atomic<uint32_t> rate{0};
+    static std::atomic<ULONGLONG> next{0};
     if (ULONGLONG now = GetTickCount64(); now >= next) {
         next = now + 1000;
         MONITORINFOEXW mi{};
@@ -360,11 +359,12 @@ uint32_t RefreshRate() {
                        EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1
                    ? mode.dmDisplayFrequency
                    : 0;
+#ifdef FS2_STABILITY_TESTS
+        if (std::getenv("FS2_TEST_SLOW_SCREEN")) rate = std::atoi(std::getenv("FS2_TEST_SLOW_SCREEN"));
+#endif
     }
     return rate;
 }
-
-}  // namespace
 
 void Pace() {
     using clock = std::chrono::steady_clock;

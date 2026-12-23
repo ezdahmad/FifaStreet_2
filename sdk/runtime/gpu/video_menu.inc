@@ -146,7 +146,7 @@ static void Draw(double now) {
     std::string vals[]={
         s.display_mode==DisplayMode::Fullscreen?"Fullscreen":s.display_mode==DisplayMode::Borderless?"Borderless":"Windowed",
         s.width&&s.height?std::to_string(s.width)+" x "+std::to_string(s.height):"Desktop",
-        s.fps_cap==60?(s.interp?"120 FPS":"60 FPS"):on(s.interp),s.vrr?"Managed by VRR":on(s.vsync),
+        s.fps_cap==60?(!s.interp?"60 FPS":PairFrames(s,RefreshRate())==Pairing::Off?"60 FPS (screen limit)":"120 FPS"):on(s.interp),s.vrr?"Managed by VRR":on(s.vsync),
         Enabled(Variable)?on(s.vrr):"Unavailable",
         AaName(s),
         s.upscaler=="fsr"?"AMD FSR":s.upscaler=="dlss"?"NVIDIA DLSS":s.upscaler=="xess"?"Intel XeSS":"Off",

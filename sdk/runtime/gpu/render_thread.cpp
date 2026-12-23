@@ -807,9 +807,11 @@ private:
                  health::frames.load(), health::interpolated.load(), health::late.load(),
                  health::max_gap_us.load(), health::max_overshoot_us.load());
         bool steady = since > 8 && since < 40 && period_ms_ > 8 && period_ms_ < 40;
+        const bool room = app::PairFrames(app::Get(), app::RefreshRate()) != app::Pairing::Off;
         bool drawn = app::Get().interp && frame_open_ && FrameDrawsTo(c.s1);
+        if (app::Get().interp && !room) LOG_FIRST(1, "interp: vsync on a %u Hz screen leaves no room for in-between pictures", app::RefreshRate());
         if (app::Get().interp && frame_open_ && !drawn) LOG_FIRST(4, "interp: the frame is not drawn to the surface it shows, no in-between picture");
-        if (drawn && steady && !prev_snaps_.empty() && inner_->BeginReplay(c.s1)) {
+        if (drawn && room && steady && !prev_snaps_.empty() && inner_->BeginReplay(c.s1)) {
             Replay();
             inner_->EndReplay();
             auto submitted = Clock::now();

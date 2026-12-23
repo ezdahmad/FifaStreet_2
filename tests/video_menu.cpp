@@ -16,6 +16,7 @@ const GameInfo kGame={.settings="video-menu-test.toml"};
 std::filesystem::path ExeDir(){return std::filesystem::temp_directory_path()/("fs2-test-"+std::to_string(GetCurrentProcessId()));}
 void* Window(){return nullptr;}
 void ApplyDisplay(){}
+uint32_t RefreshRate(){return 60;}
 std::recursive_mutex& UiLock(){static std::recursive_mutex m;return m;}
 }
 int main(){
@@ -101,6 +102,15 @@ int main(){
     Get()={};Load();assert(Get().upscaler=="dlss"&&Get().upscaler_mode=="quality");
     std::ofstream(file)<<"anti_aliasing='off'\n";
     Get()={};Load();assert(AaName(Get())=="Off");
+    std::ofstream(file)<<"upscaler='FSR3'\nupscaler_mode='ultra'\nanti_aliasing='x'\nrender_percent=0\nanisotropic_filtering=99\n";
+    Get()={};Load();assert(Get().upscaler=="off"&&Get().upscaler_mode=="native"&&AaName(Get())=="MSAA 4x");
+    assert(Get().render_percent==50&&Get().aniso==16);
+    // VSync shows both pictures of a pair only where the screen has a refresh for each.
+    Settings pair;
+    assert(PairFrames(pair,60)==Pairing::Off&&PairFrames(pair,75)==Pairing::Off&&PairFrames(pair,100)==Pairing::Latest);
+    assert(PairFrames(pair,119)==Pairing::Wait&&PairFrames(pair,143)==Pairing::Wait&&PairFrames(pair,0)==Pairing::Wait);
+    pair.vrr=true;assert(PairFrames(pair,60)==Pairing::Wait);
+    pair.vrr=false;pair.vsync=false;assert(PairFrames(pair,60)==Pairing::Wait);
     sampleMask=2|4|8;
     for(unsigned n:{2u,8u}){
         std::ofstream(file)<<"anti_aliasing='msaa"<<n<<"'\n";
