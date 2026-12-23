@@ -538,6 +538,27 @@ private:
             if (a[i] != b[i] && std::isfinite(a[i]) && std::isfinite(b[i])) a[i] = 0.5f*a[i]+0.5f*b[i];
     }
 
+    // APT uses vertex constants for both screen placement and atlas coordinates.
+    // Keep them together on replay: two pieces of a panel can share a draw
+    // signature but sample different regions of the same texture.
+    static bool ScreenOverlay(const State& s) {
+        if (!s.vs || !s.textures[0]) return false;
+        const auto stride = s.streams[0].stride;
+        // These are the program hashes cached by the first D3D12 pass.
+        // Match the actual projection row, since unused registers can still
+        // contain the camera from the pitch behind the menu.
+        constexpr std::array<float, 4> affineW{0, 0, 0, 1};
+        switch (s.vs->hash) {
+            case 0x33da8d14e2e1bd35ull:  // textured APT shapes
+            case 0x60b4584a4335679dull:  // APT fills
+                return stride == 6 && s.vsc[3] == affineW;
+            case 0x1f7a36aeba272405ull:  // shared sprite program
+                return stride == 24 && s.vsc[99] == affineW;
+            default:
+                return false;
+        }
+    }
+
     // Barra Beach reuses a yellow banner at several posts. Culling can pair
     // different posts for one frame. Keep the current draw on a large jump.
     static bool BarraBannerJump(const State& s, uint32_t count, const DrawSnap& previous) {
@@ -674,10 +695,14 @@ private:
                         }
                     }
                     if (prev && BarraBannerJump(rs, c.c, *prev)) prev = nullptr;
-                    const bool world=di<snaps_.size() && isCamera(snaps_[di],0);
-                    const bool second=di<snaps_.size() && isCamera(snaps_[di],96);
+                    // Match first to preserve the cursor for subsequent world draws.
+                    const bool overlay = ScreenOverlay(rs);
+                    if (overlay) prev = nullptr;
+                    const bool spatial = !overlay && di < snaps_.size();
+                    const bool world=spatial && isCamera(snaps_[di],0);
+                    const bool second=spatial && isCamera(snaps_[di],96);
                     Matrix plane{},last{};
-                    const bool shadow=projectionOK && !world && di<snaps_.size() && projected(snaps_[di],invCur,plane);
+                    const bool shadow=projectionOK && !world && spatial && projected(snaps_[di],invCur,plane);
                     const bool paired=shadow && prev && prev->mesh==snaps_[di].mesh && prev->shader==snaps_[di].shader && half!=current && projected(*prev,invPrior,last) &&
                          std::fabs(last[3]-plane[3])<40 && std::fabs(last[11]-plane[11])<40;
                     const bool adjust=world || second || prev || shadow;
