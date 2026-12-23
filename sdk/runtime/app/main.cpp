@@ -179,8 +179,20 @@ void ApplyNow() {
     }
 }
 
+// The cursor is hidden over the game's picture while the game has the keyboard: nothing in it is pointed at. It stays on
+// the title bar, other windows and other screens, and on the picture of a game in the background.
+bool g_focused = false;
+
+// Windows asks for the cursor when the mouse moves. It may stand still when the focus changes, so ask in its place.
+void RefreshCursor(HWND hwnd) {
+    POINT p;
+    if (!GetCursorPos(&p) || WindowFromPoint(p) != hwnd) return;
+    LRESULT part = SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+    SendMessageW(hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(hwnd), MAKELPARAM(part, WM_MOUSEMOVE));
+}
+
 // Keyboard and mouse as a controller: the keys and buttons held and the mouse's movement go to input, and while the
-// mouse plays the cursor is hidden and stays inside the window. true takes the message.
+// mouse plays it stays inside the window. true takes the message.
 constexpr UINT kTestMouse = WM_APP + 3;  // development: a mouse movement posted to a test window, x in wp, y in lp
 bool g_clipped = false;
 
@@ -230,16 +242,22 @@ bool InputMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
         case kTestMouse:
             if (TestWindow()) input::MouseMove(int(wp), int(lp));
             return true;
+        case WM_SETFOCUS:
+            g_focused = true;
+            RefreshCursor(hwnd);
+            return false;
         case WM_KILLFOCUS:
             input::ReleaseAll();
             if (g_clipped) ClipCursor(nullptr);
             g_clipped = false;
+            g_focused = false;
+            RefreshCursor(hwnd);
             return false;
         case WM_WINDOWPOSCHANGED:
             if (g_clipped) ClipToWindow(hwnd);
             return false;
         case WM_SETCURSOR:
-            if (!g_clipped || LOWORD(lp) != HTCLIENT) return false;
+            if (!g_focused || LOWORD(lp) != HTCLIENT) return false;
             SetCursor(nullptr);
             result = TRUE;
             return true;
@@ -257,10 +275,7 @@ bool InputMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
         if (down) SetCapture(hwnd);
         else if (!(wp & kButtons)) ReleaseCapture();
     }
-    if (input::MouseTaken() && !g_clipped && !TestWindow() && GetForegroundWindow() == hwnd) {
-        ClipToWindow(hwnd);
-        SetCursor(nullptr);
-    }
+    if (input::MouseTaken() && !g_clipped && !TestWindow() && GetForegroundWindow() == hwnd) ClipToWindow(hwnd);
     return false;
 }
 
@@ -614,6 +629,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wc.hInstance = inst;
     wc.hIcon = static_cast<HICON>(app::WindowIcon(false));
     wc.hIconSm = static_cast<HICON>(app::WindowIcon(true));
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW, wherever the game does not hide it
     wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     wc.lpszClassName = app::kGame.name;
     RegisterClassExW(&wc);
@@ -646,6 +662,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             io.Fonts->AddFontFromFileTTF(font.c_str(), 52.f);
     }
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // the window decides, see WM_SETCURSOR
     ImGui_ImplWin32_Init(app::g_hwnd);
 
     input::Init();

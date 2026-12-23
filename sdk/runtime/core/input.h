@@ -24,7 +24,7 @@ void Key(uint32_t scan, bool extended, bool down);
 void MouseButton(int button, bool down);  // 1 left, 2 right, 3 middle, 4 and 5 the side ones
 void MouseMove(int dx, int dy);           // raw counts, y down: the right stick
 void ReleaseAll();                        // the window lost the keyboard: nothing stays held
-bool MouseTaken();                        // the mouse plays (a key or a button of the layout was used): no cursor
+bool MouseTaken();                        // the mouse plays (a key or a button of the layout was used)
 void Merge(int port, Pad& pad);           // Poll's: the keys held into the pad of their port
 
 }  // namespace input
