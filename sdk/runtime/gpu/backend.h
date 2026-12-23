@@ -42,12 +42,19 @@ public:
     virtual void ClearReport() {}
     virtual void GetReport(uint32_t /*report*/) {}
 
-    // Frame interpolation (render thread): the finished frame is held, its draws run again with the state halfway to
-    // the frame before, that picture is presented, then the held one. BeginReplay is false when the frame's uploads
-    // are gone (a flush reused the ring), and then nothing is held; the replayed draws reuse each draw's uploads.
-    virtual bool BeginReplay(const Surface& /*front*/) { return false; }
-    virtual void EndReplay() {}
-    virtual void PresentHeld() {}
+    // Frame interpolation (render thread). HoldFrame keeps the finished frame. Each BeginReplay to EndReplay runs its
+    // draws again with the state `weight` of the way from the frame before, and keeps that picture. KeepHeld makes a
+    // picture of the frame itself, EndFrame ends the frame without showing it. All before the next frame's first draw.
+    // Kept pictures are numbered, -1 for none, and go up with ShowPicture, also while the next frame is being drawn.
+    // HoldFrame and BeginReplay are false when the frame's uploads are gone (a flush reused the ring).
+    virtual bool HoldFrame(const Surface& /*front*/) { return false; }
+    virtual bool BeginReplay(float /*weight*/) { return false; }
+    virtual int EndReplay(const Surface& /*front*/) { return -1; }
+    virtual int KeepHeld() { return -1; }
+    virtual void EndFrame() {}
+    virtual void ShowPicture(int) {}
+    virtual void DropPicture(int) {}
+    virtual double GpuMs() { return 0; }  // the GPU's time for one of a frame's renders, lately
 
     // the XDK's fences and busy checks against the render thread; a backend that draws at once is never behind
     virtual uint32_t Fence() { return ++fence_; }

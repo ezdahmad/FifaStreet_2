@@ -405,15 +405,29 @@ private:
                 reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"))))
             set(GetCurrentThread(), L"render");
         for (;;) {
-            Batch* b;
+            Batch* b = nullptr;
             {
                 std::unique_lock lock(m_);
-                cv_.wait(lock, [&] { return stop_ || !queue_.empty(); });
-                if (queue_.empty()) break;
-                b = queue_.front();
-                queue_.pop_front();
+                auto ready = [&] { return stop_ || !queue_.empty(); };
+                if (shots_.empty()) cv_.wait(lock, ready);
+                else cv_.wait_until(lock, When(shots_.front().due - (Free() ? 1.5 : 0)), ready);
+                if (!queue_.empty()) {
+                    b = queue_.front();
+                    queue_.pop_front();
+                } else if (stop_) {
+                    break;
+                }
             }
-            for (const Cmd& c : b->cmds) Execute(*b, c);
+            if (!b) {
+                // without a refresh to hide in, the time itself has to be right
+                if (Free()) while (NowMs() < shots_.front().due) std::this_thread::yield();
+                ShowDue();
+                continue;
+            }
+            for (const Cmd& c : b->cmds) {
+                ShowDue();
+                Execute(*b, c);
+            }
             uint64_t id = b->id;
             b->cmds.clear();
             b->bytes.clear();
@@ -431,7 +445,7 @@ private:
         done_cv_.notify_all();
     }
 
-    // what a draw had that the replay moves halfway: vertex shader constants, matrices, pixel shader constants
+    // what a draw had that the replay moves: vertex shader constants, matrices, pixel shader constants
     static constexpr int kLerpTransforms[] = {2, 3, 16, 17, 18, 19, 256};  // view, projection, texture 0-3, world
     struct DrawSnap : PrevDraw {
         uint64_t sig = 0; uint32_t mesh=0,shader=0;
@@ -533,9 +547,10 @@ private:
         return best;
     }
 
-    static void Lerp(float* a, const float* b, size_t n) {
+    // a, t of the way from b
+    static void Lerp(float* a, const float* b, size_t n, float t) {
         for (size_t i = 0; i < n; i++)
-            if (a[i] != b[i] && std::isfinite(a[i]) && std::isfinite(b[i])) a[i] = 0.5f*a[i]+0.5f*b[i];
+            if (a[i] != b[i] && std::isfinite(a[i]) && std::isfinite(b[i])) a[i] = t*a[i]+(1-t)*b[i];
     }
 
     // APT uses vertex constants for both screen placement and atlas coordinates.
@@ -574,10 +589,10 @@ private:
         return false;
     }
 
-    // the frame's draws again, each halfway to its match in the frame before
+    // the frame's draws again, each t of the way from its match in the frame before
     std::unordered_set<uint32_t> shadowShaders_;
     unsigned shadow_count_=0, camera_draws_=0, extra_draws_=0, camera_cuts_=0, secondary_=0;
-    void Replay() {
+    void Replay(float t) {
         // Identify the shared world-to-clip transform by consensus, independent of guest addresses.
         using Camera = std::array<float,16>;
         auto findCamera=[](const std::vector<DrawSnap>& draws,Camera& out) {
@@ -601,7 +616,7 @@ private:
             bool cut=dot<.97f || std::fabs(prior[15]-current[15])>90.f ||
                      std::fabs(prior[3]-current[3])>160.f || std::fabs(prior[7]-current[7])>160.f;
             half=current;
-            if (!cut) Lerp(half.data(),prior.data(),16);
+            if (!cut) Lerp(half.data(),prior.data(),16,t);
             else ++camera_cuts_;
         }
         auto isCamera=[&](const DrawSnap& d,int reg) {
@@ -668,11 +683,11 @@ private:
         // Unique draws can move outside the local match window as geometry is culled.
         std::unordered_map<uint64_t,size_t> unique;
         std::unordered_set<uint64_t> fresh, duplicates;
-        for (size_t k=0;k<prev_snaps_.size();++k) {
+        for (size_t k=0;matches_.empty() && k<prev_snaps_.size();++k) {
             auto r=unique.emplace(prev_snaps_[k].sig,k);
             if (!r.second) r.first->second=size_t(-1);
         }
-        for (auto& x:snaps_) if (!fresh.insert(x.sig).second) duplicates.insert(x.sig);
+        if (matches_.empty()) for (auto& x:snaps_) if (!fresh.insert(x.sig).second) duplicates.insert(x.sig);
         DrawSnap saved;
         std::vector<uint8_t> used(prev_snaps_.size());
         for (const Cmd& c : log_cmds_) {
@@ -684,8 +699,10 @@ private:
                     if (c.ps >= 0) rs.ps = log_ps_[size_t(c.ps)];
                     break;
                 case Op::Draw: {
-                    const DrawSnap* prev = di < snaps_.size() ? Match(snaps_[di], di, offset, &used) : nullptr;
-                    if (!prev && di<snaps_.size()) {
+                    // every picture of this frame uses the same matches
+                    const bool known = di < matches_.size();
+                    const DrawSnap* prev = known ? matches_[di] : di < snaps_.size() ? Match(snaps_[di], di, offset, &used) : nullptr;
+                    if (!known && !prev && di<snaps_.size()) {
                         auto& x=snaps_[di];
                         auto it=unique.find(x.sig);
                         if (it!=unique.end() && it->second<used.size() && !used[it->second] && !duplicates.count(x.sig)) {
@@ -694,6 +711,7 @@ private:
                             if (x.mesh && x.mesh==prior.mesh) {prev=&prior;used[it->second]=1;}
                         }
                     }
+                    if (!known) matches_.push_back(prev);
                     if (prev && BarraBannerJump(rs, c.c, *prev)) prev = nullptr;
                     // Match first to preserve the cursor for subsequent world draws.
                     const bool overlay = ScreenOverlay(rs);
@@ -714,9 +732,9 @@ private:
                     if (adjust) Snap(rs,saved);
                     if (prev) ++matched;
                     if (prev && !world && (!shadow || paired)) {
-                        Lerp(&rs.vsc[0][0], &prev->vsc[0][0], rs.vsc.size() * 4);
+                        Lerp(&rs.vsc[0][0], &prev->vsc[0][0], rs.vsc.size() * 4, t);
                         for (int i : {0,1,6})
-                            Lerp(rs.transforms[size_t(kLerpTransforms[i])].data(), prev->tf[i].data(), 16);
+                            Lerp(rs.transforms[size_t(kLerpTransforms[i])].data(), prev->tf[i].data(), 16, t);
                         // Keep current-frame pixel constants and texture matrices.
                     }
                     // motion vectors of the in-between picture: against the frame before, as shown before it
@@ -725,7 +743,7 @@ private:
                     if (second) std::memcpy(&rs.vsc[96],half.data(),sizeof(half));
 
                     if (shadow) {
-                        if (paired) for(int j=0;j<16;j++) plane[j]=(plane[j]+last[j])*.5;
+                        if (paired) for(int j=0;j<16;j++) plane[j]=plane[j]*t+last[j]*(1-t);
                         // Preserve the title's projective fourth row. Flatten relative to W.
                         for(int j=0;j<4;j++) plane[4+j]=.09*plane[12+j];
                         auto m=mul(half,plane);
@@ -789,53 +807,107 @@ private:
         done_cv_.notify_all();
     }
 
-    // Present with interpolation: the frame halfway to the one before goes up now, this frame half a period later
+    static double NowMs() { return std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count(); }
+    static Clock::time_point When(double ms) {
+        return Clock::time_point(std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(ms)));
+    }
+    static app::Sync SyncNow() {
+        app::Sync sync = app::SyncOf(app::Get());
+        return app::Get().interp ? app::Interpolated(sync, app::RefreshHz()) : sync;
+    }
+    static bool Free() { return SyncNow() != app::Sync::VSync; }
+
+    // pictures whose time has come go up, also between two draws of the next frame
+    void ShowDue() {
+        if (shots_.empty()) return;
+        const double now = NowMs();
+        if (shots_.front().due > now) return;
+        // behind: the newest one due
+        while (shots_.size() > 1 && shots_[1].due <= now) {
+            inner_->DropPicture(shots_.front().picture);
+            shots_.pop_front();
+            ++health::skipped;
+        }
+        const Shown s = shots_.front();
+        shots_.pop_front();
+        if (s.rest) pacer_.Shown(s.show);
+        inner_->ShowPicture(s.picture);
+        inner_->DropPicture(s.picture);
+        auto delay = uint32_t(std::max(0.0, (now - s.due) * 1000));
+        if (delay > health::max_overshoot_us.load()) health::max_overshoot_us = delay;
+        ++health::pictures;
+#ifdef FS2_STABILITY_TESTS
+        static FILE* out = std::getenv("FS2_TEST_CADENCE") ? _wfopen((app::ExeDir() / "shots.tsv").c_str(), L"w") : nullptr;
+        if (out) {
+            fprintf(out, "%.4f\t%.4f\t%.4f\t%.5f\t%d\n", s.due, s.show, now, s.moment, int(s.rest));
+            fflush(out);
+        }
+#endif
+    }
+    void DropShots(bool rest_only) {
+        for (auto it = shots_.begin(); it != shots_.end();) {
+            if (rest_only && !it->rest) { ++it; continue; }
+            inner_->DropPicture(it->picture);
+            it = shots_.erase(it);
+        }
+    }
+
+    // The game's frame is complete. With interpolation, pictures between the frame before and this one are drawn for
+    // each refresh it covers, and ShowDue puts them up. Otherwise the frame goes up now.
     void PresentFrame(const Batch& b, const Cmd& c) {
         auto now = Clock::now();
         double since = last_present_at_.time_since_epoch().count() ? std::chrono::duration<double, std::milli>(now - last_present_at_).count() : 0;
         last_present_at_ = now;
         // A loading pause must not skew the next several interpolation deadlines.
         if (since > 8 && since < 40) period_ms_ += (since - period_ms_) * 0.1;
-        const auto cap = app::Get().fps_cap;
-        const double target_ms = cap == 60 ? 1000.0 / 60 : period_ms_;
+        const double fixed = app::GamePeriod();
+        const double target_ms = fixed > 0 ? fixed : period_ms_;
         ++health::frames;
         if (since > target_ms * 1.5) ++health::late;
         auto gap = uint32_t(std::clamp(since * 1000, 0.0, 4.0e9));
         if (gap > health::max_gap_us) health::max_gap_us = gap;
         if (health::frames % 600 == 0)
-            LOGR("pacing: total %u frames, %u interpolated, %u late, max gap %u us, max overshoot %u us",
+            LOGR("pacing: total %u frames, %u interpolated, %u late, max gap %u us, max overshoot %u us, %u pictures, %u skipped, "
+                 "%.2f Hz, every %d, reserve %.1f ms, picture %.2f ms CPU %.2f ms GPU",
                  health::frames.load(), health::interpolated.load(), health::late.load(),
-                 health::max_gap_us.load(), health::max_overshoot_us.load());
+                 health::max_gap_us.load(), health::max_overshoot_us.load(), health::pictures.load(), health::skipped.load(),
+                 app::RefreshHz(), pacer_.stride(), pacer_.reserve(), replay_ms_, inner_->GpuMs());
+        const app::Sync sync = SyncNow();
+        const app::ScreenClock screen = app::Screen(sync == app::Sync::VSync &&
+                                                    (app::Get().interp || app::Multiple(app::RefreshHz())));
         bool steady = since > 8 && since < 40 && period_ms_ > 8 && period_ms_ < 40;
-        const bool room = app::PairFrames(app::Get(), app::RefreshRate()) != app::Pairing::Off;
+        // one refresh for each game frame: nothing goes between
+        const bool between = screen.period > 0 && !(sync == app::Sync::VSync && app::Multiple(1000 / screen.period) == 1);
         bool drawn = app::Get().interp && frame_open_ && FrameDrawsTo(c.s1);
-        if (app::Get().interp && !room) LOG_FIRST(1, "interp: vsync on a %u Hz screen leaves no room for in-between pictures", app::RefreshRate());
         if (app::Get().interp && frame_open_ && !drawn) LOG_FIRST(4, "interp: the frame is not drawn to the surface it shows, no in-between picture");
-        if (drawn && room && steady && !prev_snaps_.empty() && inner_->BeginReplay(c.s1)) {
-            Replay();
-            inner_->EndReplay();
-            auto submitted = Clock::now();
-            inner_->Present(c.s1);
-            SignalReplayed(b.id);
-            // FS2_INTERP_SO=1 (test): only the interpolated pictures are shown
-            static const bool only = std::getenv("FS2_INTERP_SO") != nullptr;
-            if (!only) {
-                // Present can block. Count that time toward the half-frame budget.
-                auto due = submitted + std::chrono::microseconds(int64_t(target_ms * 500.0));
-                while (Clock::now() + std::chrono::milliseconds(2) < due) Sleep(1);
-                while (Clock::now() < due) std::this_thread::yield();
-                auto delay = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - due).count();
-                if (delay > health::max_overshoot_us.load()) health::max_overshoot_us = uint32_t(delay);
-                inner_->PresentHeld();
-            } else {
-                inner_->EndReplay();
+        if (drawn && between && steady && !prev_snaps_.empty() && inner_->HoldFrame(c.s1)) {
+            auto plan = pacer_.Plan({NowMs(), target_ms, sync, screen, replay_ms_, std::min(inner_->GpuMs(), target_ms)});
+            DropShots(true);
+            matches_.clear();
+            for (const app::Shot& shot : plan) {
+                if (shot.weight >= 1) continue;
+                auto t = Clock::now();
+                ShowDue();
+                if (!inner_->BeginReplay(shot.weight)) break;
+                Replay(shot.weight);
+                Queue(shot, inner_->EndReplay(c.s1));
+                replay_ms_ += (std::chrono::duration<double, std::milli>(Clock::now() - t).count() - replay_ms_) * 0.05;
             }
+            SignalReplayed(b.id);
+            int held = inner_->KeepHeld();
+            if (!plan.empty() && plan.back().weight >= 1) Queue(plan.back(), held);
+            else inner_->DropPicture(held);
+            inner_->EndFrame();
             interp_count_++;
             ++health::interpolated;
         } else {
+            DropShots(false);
             inner_->Present(c.s1);
+            pacer_.Direct(NowMs(), target_ms, screen, sync);
+            ++health::pictures;
             SignalReplayed(b.id);
         }
+        if (fixed > 0) app::SteerGame(pacer_.steer());
         frame_count_++;
         if (diag::Perf() && std::chrono::duration<double>(now - interp_log_at_).count() >= 1.0) {
             LOGI("V7 projected: %u",shadow_count_);shadow_count_=0;
@@ -931,6 +1003,19 @@ private:
     bool frame_open_ = false;
     Clock::time_point last_present_at_{};
     double period_ms_ = 1000.0 / 60;
+    struct Shown {
+        double due, show;
+        int picture;
+        bool rest;
+        double moment;  // the game frame it shows, with its fraction
+    };
+    std::deque<Shown> shots_;  // in the order they go up
+    app::Pacer pacer_;
+    double replay_ms_ = 1;     // the CPU's time for one
+    std::vector<const DrawSnap*> matches_;  // this frame's draws in the frame before
+    void Queue(const app::Shot& s, int picture) {
+        if (picture >= 0) shots_.push_back({s.due, s.show, picture, s.rest, health::frames.load() - 1 + double(s.weight)});
+    }
     ptrdiff_t normal_offset_ = 0;  // Match's offset for the frame's own draws (motion vectors)
     std::atomic<uint64_t> replayed_{0};
     uint32_t frame_count_ = 0, interp_count_ = 0, stat_draws_ = 0, stat_matched_ = 0;

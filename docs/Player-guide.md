@@ -15,14 +15,15 @@ Widescreen mode renders at 16:9 internally. With upscaling off, a 4K display use
 Open **Options** > **Options** > **Display & Graphics**, or press **F11**. Use the D-pad or arrow keys to move up and down and change values with left and right. Select **Apply & Save** with **A** or **Enter** to preview your changes. Press the same button again within 15 seconds to save. **B** or **Esc** cancels. Unconfirmed changes revert automatically.
 
 - Choose windowed, borderless or fullscreen and a resolution supported by your monitor. Borderless keeps the desktop mode.
-- Switch between 60 and 120 FPS with frame interpolation. With VSync on, the extra frames need a screen of 90 Hz or more, and 120 Hz shows all of them. Slower screens stay at 60 FPS. VRR overrides VSync and needs adaptive sync enabled on your display.
+- **Frame rate** has two choices. **Smooth** draws a picture for every refresh of your screen, at any refresh rate: 60, 75, 144, 165, 240 Hz and others. **Original** shows the game's own 60 FPS. The game's speed is the same in both. Smooth shows the action slightly later, because it needs the next game frame before it can draw the motion towards it. For the lowest delay, choose Original with G-SYNC / FreeSync or Off.
+- **Screen sync** has three choices. See [Frame rate and VSync](#frame-rate-and-vsync).
 - **Anti-Aliasing** defaults to **MSAA 4x**. If your GPU lacks the selected level, the game uses the next lower one it supports, then **Off**. Try **MSAA 8x** for smoother edges, or **SMAA 1x** for lower GPU load. Higher MSAA settings use more graphics memory. Use the preview to check compatibility.
 - When an upscaler is active, it handles anti-aliasing. Set **Upscaler** to **Off** to choose a separate anti-aliasing mode.
 - Adjust render scale and anisotropic filtering. On compatible hardware, try DLSS, FSR or XeSS. Upscaler quality controls render scale when enabled. FSR also has a sharpness setting.
 
 ### Default frame rate
 
-The Windows release targets 120 FPS by default. The game runs at 60 FPS and renders one extra frame between each pair. The default **settings.toml** values are shown below.
+The Windows release uses **Smooth** by default. The default **settings.toml** values are shown below.
 
 ~~~toml
 display_mode = "borderless"
@@ -32,6 +33,18 @@ render_percent = 100
 fps_cap = 60
 frame_interpolation = true
 ~~~
+
+### Frame rate and VSync
+
+Frame rate and VSync do different jobs. The frame rate sets how many pictures the game makes. VSync sets when your screen switches to the next one. Without it, the switch can happen halfway down the screen, which shows as a horizontal tear.
+
+| Screen sync | What it does |
+| --- | --- |
+| **VSync** | Each picture appears at a refresh. No tearing. Best with **Smooth**. |
+| **G-SYNC / FreeSync** | The screen refreshes when a picture is ready. No tearing within the monitor's range. Turn it on in the monitor and the graphics driver first. Best with **Original**. |
+| **Off** | Pictures appear at once. Lowest delay, but the picture can tear. |
+
+With **Original** and **VSync**, 60 FPS looks even only on screens that are a multiple of 60 Hz, such as 60, 120, 180 or 240 Hz. On a 144 Hz screen, some pictures stay for two refreshes and others for three, so motion looks choppy. **Smooth** avoids this because it draws the right moment for each refresh. If your graphics card cannot draw every refresh, Smooth uses every second or third one and stays even.
 
 ## Mods
 

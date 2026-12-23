@@ -6,7 +6,7 @@
 namespace health {
 // Last observed values. The exception handler must not acquire renderer or allocator locks.
 inline std::atomic<uint32_t> free_kib{}, peak_kib{}, largest_kib{}, pressure{}, conflicts{};
-inline std::atomic<uint32_t> frames{}, late{}, max_gap_us{}, max_overshoot_us{}, interpolated{};
+inline std::atomic<uint32_t> frames{}, late{}, max_gap_us{}, max_overshoot_us{}, interpolated{}, pictures{}, skipped{};
 inline bool Pool(uint32_t available, uint32_t peak, uint32_t largest) {
     free_kib = available >> 10;
     peak_kib = peak >> 10;

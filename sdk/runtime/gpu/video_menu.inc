@@ -85,14 +85,12 @@ template<class T> static T Cycle(const std::vector<T>& list,T item,int step) {
     if (pos==list.end()) return step>0?list.front():list.back();
     return list[(int(pos-list.begin())+step+int(list.size()))%int(list.size())];
 }
-enum Row { ModeRow,Resolution,Frames,Sync,Variable,AntiAlias,Upscale,Quality,Sharpness,Scale,Filter,Test,Count };
-static bool Enabled(int i){
-    if(i==Sync)return !draft.vrr;
-    if(i==Variable)return supportedVRR || draft.vrr;
-    if(i==AntiAlias)return draft.upscaler=="off";
+// The menu lists only what has an effect with the other choices made.
+enum Row { ModeRow,Resolution,Frames,SyncRow,AntiAlias,Upscale,Quality,Sharpness,Scale,Filter,Test,Count };
+static bool Visible(int i){
+    if(i==AntiAlias||i==Scale)return draft.upscaler=="off";
     if(i==Quality)return draft.upscaler!="off";
     if(i==Sharpness)return draft.upscaler=="fsr";
-    if(i==Scale)return draft.upscaler=="off";
     return true;
 }
 static void Change(int d) {
@@ -104,8 +102,15 @@ static void Change(int d) {
         for(int j=0;j<n;j++)if(modes[j].width==s.width&&modes[j].height==s.height)i=j;
         auto m=modes[(i+n+d)%n];s.width=m.width;s.height=m.height;break;}
     case Frames:s.interp=!s.interp;break;
-    case Sync:s.vsync=!s.vsync;break;
-    case Variable:s.vrr=!s.vrr;break;
+    case SyncRow:{
+        std::vector<Sync> all{Sync::VSync,Sync::Off};
+        if(supportedVRR || s.vrr)all.insert(all.begin()+1,Sync::Variable);
+        Sync next=Cycle(all,SyncOf(s),d);
+        s.vrr=next==Sync::Variable;
+        // VSync is what remains if VRR is later turned off in the file.
+        s.vsync=next!=Sync::Off;
+        break;
+    }
     case AntiAlias:{
         unsigned n=RasterSamples(s);
         std::string current=n>1 ? "msaa"+std::to_string(n) : s.anti_aliasing=="smaa" ? "smaa" : "off";
@@ -127,36 +132,43 @@ static void Change(int d) {
 }
 static void Draw(double now) {
     auto& s=draft;
-    const char* names[]={"Display mode","Resolution","Frame interpolation","VSync","Variable refresh (VRR)",
-        "Anti-Aliasing","Upscaler","Upscaler quality","FSR sharpness","Render scale","Anisotropic filtering","Apply & Save"};
-    const char* tips[]={"Borderless uses the desktop. Windowed opens a resizable window.",
+    const char* names[]={"Display mode","Resolution","Frame rate","Screen sync",
+        "Anti-aliasing","Upscaler","Upscaler quality","FSR sharpness","Render scale","Texture filtering","Apply & Save"};
+    const double hz=RefreshHz();
+    const Sync sync=SyncOf(s);
+    const std::string screen=std::to_string(std::lround(hz))+" Hz";
+    std::string tips[]={"Borderless uses the desktop. Windowed opens a resizable window.",
         "Borderless mode fits the resolution to your desktop. Render scale still applies.",
-        "The game runs at 60 FPS. Interpolation adds one frame between each pair.",
-        "Wait for the display refresh to reduce tearing.",
-        "VRR requires a compatible monitor with adaptive sync enabled. It overrides VSync.",
-        "Choose SMAA 1x for a lightweight smoothing filter.",
-        "Hardware support is checked when you test changes.",
+        "Smooth draws a picture for each refresh of your screen. The game's speed stays the same.",
+        sync==Sync::VSync?"No tearing. Frame rate sets how many pictures are made, VSync when they appear.":
+        sync==Sync::Variable?"Your screen waits for each picture. Turn it on in the monitor and graphics driver first.":
+        "Lowest delay, but the picture can tear.",
+        (sampleMask&4)?"Try MSAA 4x for smoother edges or SMAA 1x for lower GPU load.":"Choose SMAA 1x for a lightweight smoothing filter.",
+        "Draws fewer pixels and rebuilds the rest. It also smooths edges.",
         "Native keeps full resolution. Other modes reduce GPU load.",
         "Adjust the sharpening pass for FSR.",
-        "Set internal resolution when upscaling is off.",
+        "Higher is sharper, lower is faster.",
         "Sharpens surfaces viewed at an angle, especially the pitch.",
         "Preview your changes, then confirm within 15 seconds to save."};
-    auto on=[](bool b){return b?"On":"Off";};
+    // 60 pictures cannot be spread evenly over a screen that is not a multiple of 60 Hz.
+    if(!s.interp && s.fps_cap==60 && sync==Sync::VSync && hz>0 && !Multiple(hz))
+        tips[Frames]=tips[SyncRow]="60 FPS does not divide evenly into "+screen+" with VSync, so motion looks uneven. Choose Smooth or G-SYNC / FreeSync.";
     auto cap=[](std::string v){if(!v.empty())v[0]=char(std::toupper((unsigned char)v[0]));return v;};
     std::string vals[]={
         s.display_mode==DisplayMode::Fullscreen?"Fullscreen":s.display_mode==DisplayMode::Borderless?"Borderless":"Windowed",
         s.width&&s.height?std::to_string(s.width)+" x "+std::to_string(s.height):"Desktop",
-        s.fps_cap==60?(!s.interp?"60 FPS":PairFrames(s,RefreshRate())==Pairing::Off?"60 FPS (screen limit)":"120 FPS"):on(s.interp),s.vrr?"Managed by VRR":on(s.vsync),
-        Enabled(Variable)?on(s.vrr):"Unavailable",
+        s.interp?"Smooth ("+std::to_string(PictureRate(Interpolated(sync,hz),hz))+" FPS)":s.fps_cap==60?"Original (60 FPS)":"Original",
+        sync==Sync::VSync?"VSync":sync==Sync::Variable?"G-SYNC / FreeSync":"Off",
         AaName(s),
         s.upscaler=="fsr"?"AMD FSR":s.upscaler=="dlss"?"NVIDIA DLSS":s.upscaler=="xess"?"Intel XeSS":"Off",
-        Enabled(Quality)?cap(s.upscaler_mode):"-",Enabled(Sharpness)?std::to_string(s.upscaler_sharpness)+"%":"-",
-        Enabled(Scale)?std::to_string(s.render_percent)+"%":"Automatic",s.aniso?std::to_string(s.aniso)+"x":"Game default",""};
+        cap(s.upscaler_mode),std::to_string(s.upscaler_sharpness)+"%",
+        std::to_string(s.render_percent)+"%",s.aniso?std::to_string(s.aniso)+"x":"Game default",""};
     auto* dl=ImGui::GetForegroundDrawList();
     auto size=ImGui::GetIO().DisplaySize;
-    float k=std::min(size.x/980.f,size.y/880.f);
+    float k=std::min(size.x/980.f,size.y/740.f);
     if(k<=0)return;
-    float x=(size.x-900*k)/2, y=(size.y-816*k)/2;
+    constexpr float kPanel=675;  // up to nine rows
+    float x=(size.x-900*k)/2, y=(size.y-kPanel*k)/2;
     auto at=[&](float a,float b){return ImVec2(x+k*a,y+k*b);};
     auto box=[&](float a,float b,float w,float h,ImU32 c){dl->AddRectFilled(at(a,b),at(a+w,b+h),c);};
     constexpr auto ink=IM_COL32(22,24,23,255), white=IM_COL32(255,254,247,255),gold=IM_COL32(255,201,36,255);
@@ -187,41 +199,42 @@ static void Draw(double now) {
         label(left+199,cy-13,25,white,no);
     };
     dl->AddRectFilled({0,0},size,IM_COL32(8,11,14,182));
-    box(0,0,900,816,IM_COL32(243,241,231,252));box(0,0,900,92,ink);box(0,0,10,92,gold);
+    box(0,0,900,kPanel,IM_COL32(243,241,231,252));box(0,0,900,92,ink);box(0,0,10,92,gold);
     label(36,20,46,white,"DISPLAY & GRAPHICS");label(862,34,22,gold,"REMADE",true);
+    int shown=0;
     for(int i=0;i<Count;i++){
-        float v=107+i*47+(i>=AntiAlias?12:0)+(i==Test?12:0);
+        if(!Visible(i))continue;
+        const bool apart=i==Test || (i>=AntiAlias && !Visible(i-1) ? i==Upscale : i==AntiAlias);
+        float v=107+(i==Test?8:shown++)*47+(i>=AntiAlias?12:0)+(i==Test?12:0);
         bool sel=i==row;
         if(sel){box(18,v,864,46,ink);box(18,v,8,46,gold);}
-        else if(i==AntiAlias||i==Test)box(36,v-6,828,1,0x55333333);
-        auto color=sel?white:Enabled(i)?ink:IM_COL32(116,116,109,255);
+        else if(apart)box(36,v-6,828,1,0x55333333);
+        auto color=sel?white:ink;
         label(42,v+8,31,color,names[i]);
         if(i==Test)label(855,v+11,24,sel?gold:ink,"Confirm on next screen",true);
         else label(855,v+9,29,sel?gold:color,sel?"<   "+vals[i]+"   >":vals[i],true);
     }
     // Keep contextual help separate from the selectable Apply & Save row.
     const bool status = !message.empty();
-    const char* note = status ? message.c_str() : tips[row];
-    if (!status && row==AntiAlias && (sampleMask&4))
-        note="Try MSAA 4x for smoother edges or SMAA 1x for lower GPU load.";
-    box(0,700,900,54,IM_COL32(232,230,219,255));
-    box(0,700,900,1,0x55333333);
-    box(36,713,84,28,status ? ink : gold);
+    const char* note = status ? message.c_str() : tips[row].c_str();
+    box(0,559,900,54,IM_COL32(232,230,219,255));
+    box(0,559,900,1,0x55333333);
+    box(36,572,84,28,status ? ink : gold);
     const char* badge=status?"STATUS":"NOTES";
     label(78-ImGui::GetFont()->CalcTextSizeA(18*k,10000,0,badge).x/(2*k),
-          718,18,status ? white : ink,badge);
+          577,18,status ? white : ink,badge);
     const float wrap=726*k;
     auto* font=ImGui::GetFont();
     float height=font->CalcTextSizeA(21*k,10000,wrap,note).y;
-    dl->AddText(font,21*k,at(138,727-height/(2*k)),status ? IM_COL32(155,40,18,255) : ink,
+    dl->AddText(font,21*k,at(138,586-height/(2*k)),status ? IM_COL32(155,40,18,255) : ink,
                 note,nullptr,wrap);
-    box(0,754,900,62,ink);
-    prompts(36,785,"Select","Cancel");
+    box(0,613,900,62,ink);
+    prompts(36,644,"Select","Cancel");
     if(deadline){
-        box(0,0,900,816,IM_COL32(0,0,0,170));box(68,294,764,228,ink);box(68,294,764,6,gold);
-        label(105,324,43,white,"Save these settings?");
-        label(105,393,27,gold,"Reverting in "+std::to_string(int(ceil(deadline-now)))+" seconds");
-        prompts(105,469,"Save","Revert");
+        box(0,0,900,kPanel,IM_COL32(0,0,0,170));box(68,224,764,228,ink);box(68,224,764,6,gold);
+        label(105,254,43,white,"Save these settings?");
+        label(105,323,27,gold,"Reverting in "+std::to_string(int(ceil(deadline-now)))+" seconds");
+        prompts(105,399,"Save","Revert");
     }
 }
 static void Frame(bool& failed,std::string& key,bool tearing){
@@ -259,7 +272,7 @@ static void Frame(bool& failed,std::string& key,bool tearing){
     else if(keys){
         message.clear();
         if(keys&(Up|Down)){
-            do{row=(row+Count+((keys&Up)?-1:1))%Count;}while(!Enabled(row));
+            do{row=(row+Count+((keys&Up)?-1:1))%Count;}while(!Visible(row));
         }else if(row==Test){
             if(keys&Accept){
                 displayFailed=false;reset(draft);deadline=now+15;

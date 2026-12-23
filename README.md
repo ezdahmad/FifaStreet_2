@@ -1,6 +1,6 @@
 # FIFA Street 2 Remade
 
-**Native Windows port** | **Up to 120 FPS with interpolation** | **4x text** | **[Optional HD Texture Mod](#hd-texture-mod)**
+**Native Windows port** | **Smooth motion at any refresh rate** | **4x text** | **[Optional HD Texture Mod](#hd-texture-mod)**
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
@@ -22,7 +22,7 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 | Feature | What you get |
 | --- | --- |
 | **True 16:9 rendering (2.3.0)** | Full 3840 × 2160 rendering at 4K and 100% scale with upscaling off. Menus and HUD keep their layout. Original 4:3 mode remains available. |
-| **Frame rate** | 60 FPS gameplay with optional frame interpolation to 120 FPS, enabled by default. With VSync on, screens under 90 Hz stay at 60 FPS. |
+| **Frame rate** | 60 FPS gameplay. **Smooth**, on by default, draws a picture for every refresh of your screen, from 60 to 240 Hz and beyond. |
 | **Anti-aliasing** | SMAA 1x, MSAA 2x, 4x or 8x, and Off. MSAA 4x is the default on supported hardware. |
 | **Upscaling** | NVIDIA DLSS, AMD FSR and Intel XeSS on compatible hardware, with quality presets and adjustable FSR sharpness. |
 | **[Display & Graphics](#display--graphics)** | Fullscreen, borderless and windowed modes, 50–150% render scale, anisotropic filtering, VSync and variable refresh rate (VRR). Unconfirmed changes revert after 15 seconds. |
@@ -56,11 +56,11 @@ The 2.2.0 mod adds space between the Skill Bills and Player labels and their num
 
 **Render scale** controls how much detail the game draws before fitting the picture to your screen. At 4K with upscaling off, 100% renders at 3840 × 2160 and 150% renders at 5760 × 3240. Both show the same 16:9 view. Start at 100% and try 150% if your GPU has room to spare.
 
-Press **F11** or open **Options > Options > Display & Graphics**. Use the arrow keys or D-pad to change resolution, render scale, texture filtering, VSync, VRR and frame interpolation. Compatible systems can also use DLSS, FSR or XeSS.
+Press **F11** or open **Options > Options > Display & Graphics**. Use the arrow keys or D-pad to change resolution, render scale, texture filtering, frame rate and screen sync. Compatible systems can also use DLSS, FSR or XeSS.
 
 **Anti-Aliasing** defaults to **MSAA 4x**. If your GPU lacks the selected level, the game uses the next lower one it supports, then Off. Choose **SMAA 1x** for lower GPU load or **MSAA 8x** for smoother edges. Set **Upscaler** to **Off** to choose anti-aliasing separately.
 
-The **Notes** strip explains the highlighted setting. VRR requires a compatible monitor with adaptive sync enabled and overrides VSync.
+The **Notes** strip explains the highlighted setting. Options that have no effect with your other choices are hidden. [What frame rate and VSync do](docs/Player-guide.md#frame-rate-and-vsync).
 
 Choose **Apply & Save** with **A** or **Enter**. Confirm again within 15 seconds to keep your changes. Press **B** or **Esc** to revert, or let the timer expire.
 

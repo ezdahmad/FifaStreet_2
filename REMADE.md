@@ -36,7 +36,7 @@ The runtime reads default.xbe from the ISO or extracted files. The recompiler va
 
 Keep the generated DLL and build identity together. Use a fresh folder for new releases. The optional FS2_START_AFTER_BUILD environment variable skips the final Start prompt during automated tests.
 
-Compile tests/memory.cpp, tests/identity.cpp and tests/maintenance.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Compile tests/integrity.cpp the same way, link it with advapi32 and pass it a release folder that has finished its first launch. It checks the release pins. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
+Compile tests/memory.cpp, tests/identity.cpp, tests/maintenance.cpp and tests/pacing.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Compile tests/integrity.cpp the same way, link it with advapi32 and pass it a release folder that has finished its first launch. It checks the release pins. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
 
 ## 1.3 checks
 
@@ -52,7 +52,7 @@ With upscaling off, check the display log for 3840 x 2160 at 4K and 5760 x 3240 
 
 The loading and graphics fixes adapt [upstream v1.0.20](https://github.com/otavix010/fifa-street-2-pc/releases/tag/v1.0.20). Regenerate the hook exports and import library after changing `config/game.toml`. Ship the matching configuration inside `compiler.zip`.
 
-For isolated developer builds, define `FS2_STABILITY_TESTS`. Set `FS2_TEST_QUEUE_GAP=40` to delay the file callbacks during match loading. Check that the game waits and enters the match. In separate runs, set `FS2_TEST_NO_DEVICE=1` or `FS2_TEST_GPU_LOST=1` to check startup and presentation error dialogs. The latter simulates a failed presentation without resetting the physical GPU. On a screen of 120 Hz or more, set `FS2_TEST_SLOW_SCREEN` to half its refresh rate and check that the pacing lines in the log stay near 60 FPS with VSync and interpolation on.
+For isolated developer builds, define `FS2_STABILITY_TESTS`. Set `FS2_TEST_QUEUE_GAP=40` to delay the file callbacks during match loading. Check that the game waits and enters the match. In separate runs, set `FS2_TEST_NO_DEVICE=1` or `FS2_TEST_GPU_LOST=1` to check startup and presentation error dialogs. The latter simulates a failed presentation without resetting the physical GPU. Set `FS2_TEST_SCREEN` to a refresh rate such as `59.94`, `75` or `240` to run the picture timing for that screen on any monitor. With `FS2_TEST_CADENCE=1`, `shots.tsv` lists when each picture was planned and handed over and which game moment it shows, and `screen.tsv` when it reached the screen. The pacing lines in the log must stay near 60 game frames a second.
 
 ## Graphics checks for 2.2.0
 

@@ -56,6 +56,8 @@ constexpr uint64_t kUploadSize = 64ull << 20;
 // a draw starting with less than this left in the frame's ring waits for the GPU and starts the ring over
 constexpr uint64_t kUploadReserve = 8ull << 20;
 constexpr uint32_t kSrvCount = 3 * 32768;
+constexpr uint64_t kShowUpload = 16ull << 20;  // for one picture's blit, filters and movie, apart from the game's
+constexpr uint32_t kShowSrvs = 256;
 constexpr uint32_t kSamplerCount = 2048;
 constexpr uint32_t kRtvCount = 1024;
 constexpr uint32_t kDsvCount = 256;
@@ -565,7 +567,7 @@ public:
     void Flush() override;
     void SetGamma(const uint8_t* ramp) override;
     void ClearReport() override { counted_.clear(); }
-    bool BeginReplay(const Surface& front) override;
+    bool BeginReplay(float weight) override;
     // Keep only the game render, before presentation. Never read the desktop.
     struct TraceSlot {
         ComPtr<ID3D12Resource> rb;
@@ -632,12 +634,16 @@ public:
         slot.fence=fence_value_+1;
     }
 
+    void SaveDumps();
+    std::vector<std::pair<int, std::string>> dumps_;
     void DumpPresented(Target& t, const char* kind);  // FS2_INTERP_DUMP=N: the pictures of presents N to N+7
-    void EndReplay() override {
-        replay_ = false;
-        replay_dumped_ = true;
-    }
-    void PresentHeld() override;
+    bool HoldFrame(const Surface& front) override;
+    int EndReplay(const Surface& front) override;
+    int KeepHeld() override;
+    void EndFrame() override;
+    void ShowPicture(int n) override;
+    void DropPicture(int n) override;
+    double GpuMs() override { return gpu_ms_; }
     // done once the list being recorded, the next fence value, has run
     void GetReport(uint32_t report) override { reports_.push_back({report, counted_, fence_value_ + 1}); }
 
@@ -988,9 +994,42 @@ private:
     uint64_t frame_resets_ = 0;  // ring_resets_ when this frame began
     bool replay_ = false;
     size_t replay_seq_ = 0;
-    ComPtr<ID3D12Resource> held_res_;
-    Target held_;  // the held picture, presented by PresentHeld
+    float replay_weight_ = 1;    // how far from the frame before the replayed draws are
+    struct Kept {
+        Target t;
+        bool used = false;
+    };
+    std::vector<Kept> pictures_;  // finished, waiting for their time
+    int held_ = -1;                   // the frame itself among them
     bool held_ok_ = false;
+    int Keep(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, const Target& like);
+    void Kick();
+    void SwapLists();
+    struct {
+        ComPtr<ID3D12GraphicsCommandList> cl;
+        ComPtr<ID3D12Fence> fence;
+        uint64_t fence_value = 0;
+        Frame frames[kFrames];
+        uint64_t frame = 0;
+        uint64_t upload_size = kShowUpload;
+        uint32_t srv_base = kSrvCount, srv_per = kShowSrvs;
+        Target* bound_rt = nullptr;
+        Target* bound_ds = nullptr;
+        uint64_t ring_resets = 0;
+    } show_;
+    bool showing_ = false;
+    uint64_t upload_size_ = kUploadSize;
+    uint32_t srv_base_ = 0, srv_per_ = kSrvCount / kFrames;
+    ComPtr<ID3D12QueryHeap> stamp_heap_;
+    ComPtr<ID3D12Resource> stamp_rb_;
+    const uint64_t* stamps_ = nullptr;
+    uint64_t stamp_hz_ = 0;
+    bool stamp_open_ = false;
+    uint32_t stamped_[kFrames] = {};
+    uint32_t renders_ = 1;
+    double gpu_ms_ = 1;
+    void TimeStamp(int which);
+    void ReadStamps();
     // temporal anti-aliasing: the vendor's library, the back buffer's motion, reactive mask and depth beside it,
     // the output, and the held frame's inputs while an interpolated one is made
     struct Aux {
@@ -1007,6 +1046,10 @@ private:
     bool IsMain(const Target* t) const { return t && !t->depth && presented_.count(t->data); }
     bool EnsureAux(Aux& a, DXGI_FORMAT fmt, uint32_t w, uint32_t h, bool rtv, bool uav);
     void CopyAux(Aux& from, Aux& to);
+    int Finish(Target& t, Aux& depth, Aux& motion, Aux& mask, float jx, float jy, float weight, bool up);
+    float up_weight_ = 0;  // the last picture through the upscaler, from the frame before (0) to this one (1)
+    float up_ms_ = 0;      // time from that picture to the next, 0: measured
+    uint64_t aux_id_ = 0;  // counts renders
     bool DepthToR32(Target& ds, Aux& out);
     Target* Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask, float jx, float jy, float motion_scale);
     void UpscalerFailed();
@@ -1026,7 +1069,6 @@ private:
     float held_jit_x_ = 0, held_jit_y_ = 0;
     bool held_up_ = false;        // the held frame's inputs were kept for its anti-aliasing
     std::chrono::steady_clock::time_point up_last_ = std::chrono::steady_clock::now();
-    bool replay_dumped_ = false;  // the next Present shows an interpolated picture
     uint64_t dump_n_ = 0;
     double fps_ = 0;
     std::chrono::steady_clock::time_point fps_t_ = std::chrono::steady_clock::now();
@@ -1159,7 +1201,7 @@ bool D3D12Backend::CreateBackBufferViews() {
 }
 
 bool D3D12Backend::CreateHeaps() {
-    srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount, true, srv_heap_);
+    srv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kSrvCount + kFrames * kShowSrvs, true, srv_heap_);
     smp_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerCount, true, smp_heap_);
     rtv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvCount + kFrames, false, rtv_heap_);
     dsv_inc_ = CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
@@ -1210,6 +1252,30 @@ bool D3D12Backend::CreateFrames() {
         if (!GraphicsOk(f.upload->Map(0, nullptr, reinterpret_cast<void**>(&f.map)), "Map")) return false;
     }
     if (!GraphicsOk(dev_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)), "CreateFence")) return false;
+    for (auto& f : show_.frames) {
+        if (!GraphicsOk(dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&f.alloc)), "CreateCommandAllocator")) return false;
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
+        D3D12_RESOURCE_DESC bd = BufferDesc(kShowUpload);
+        if (!GraphicsOk(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                      IID_PPV_ARGS(&f.upload)), "present upload buffer")) return false;
+        if (!GraphicsOk(f.upload->Map(0, nullptr, reinterpret_cast<void**>(&f.map)), "Map")) return false;
+    }
+    if (!GraphicsOk(dev_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&show_.fence)), "CreateFence")) return false;
+    if (!GraphicsOk(dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, show_.frames[0].alloc.Get(), nullptr,
+                                            IID_PPV_ARGS(&show_.cl)), "CreateCommandList")) return false;
+    show_.cl->Close();
+    // the GPU's time for a frame; without it a slow one is not noticed
+    D3D12_QUERY_HEAP_DESC sd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kFrames * 2, 0};
+    D3D12_HEAP_PROPERTIES rp{D3D12_HEAP_TYPE_READBACK};
+    D3D12_RESOURCE_DESC rd = BufferDesc(kFrames * 2 * sizeof(uint64_t));
+    void* stamps = nullptr;
+    if (SUCCEEDED(queue_->GetTimestampFrequency(&stamp_hz_)) &&
+        SUCCEEDED(dev_->CreateCommittedResource(&rp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                IID_PPV_ARGS(&stamp_rb_))) &&
+        SUCCEEDED(stamp_rb_->Map(0, nullptr, &stamps)) &&
+        SUCCEEDED(dev_->CreateQueryHeap(&sd, IID_PPV_ARGS(&stamp_heap_))))
+        stamps_ = static_cast<const uint64_t*>(stamps);
+    else stamp_heap_.Reset();
     event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!event_) {
         LOGE("d3d12: fence event creation failed (%lu)", GetLastError());
@@ -1306,7 +1372,7 @@ D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
     Frame& f = CurrentFrame();
     g_perf.upload += size;
     uint64_t o = (f.used + align - 1) & ~(align - 1);
-    if (o + size <= kUploadSize) {
+    if (o + size <= upload_size_) {
         f.used = o + size;
         return {f.upload.Get(), o, f.map + o, f.upload->GetGPUVirtualAddress() + o};
     }
@@ -1326,12 +1392,12 @@ D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
 
 uint32_t D3D12Backend::AllocSrvSlots(uint32_t n) {
     Frame& f = CurrentFrame();
-    const uint32_t per = kSrvCount / kFrames;
+    const uint32_t per = srv_per_;
     if (f.srv + n > per) {
         LOG_FIRST(4, "d3d12: descriptor ring wrapped within a frame");
         f.srv = 0;
     }
-    uint32_t i = uint32_t(frame_ % kFrames) * per + f.srv;
+    uint32_t i = srv_base_ + uint32_t(frame_ % kFrames) * per + f.srv;
     f.srv += n;
     return i;
 }
@@ -1526,7 +1592,7 @@ bool D3D12Backend::BindTargets(const State& s) {
     if (mv) {
         Transition(mv_.res.Get(), mv_.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
         Transition(mask_.res.Get(), mask_.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        uint64_t frame = frame_ * 2 + (replay_ ? 1 : 0);
+        uint64_t frame = aux_id_;
         if (aux_frame_ != frame) {
             float zero[4] = {};
             cl_->ClearRenderTargetView(Cpu(rtv_heap_.Get(), mv_.rtv, rtv_inc_), zero, 0, nullptr);
@@ -2961,7 +3027,7 @@ void D3D12Backend::MarkerMotion(const State& s, const Assembled& a) {
         best->used|=1u<<(pick/4);
         if (score<1e-10f) continue;
         for (int j=0;j<(x.screen?2:3);j++) for (int l=0;l<4;l++) {
-            float p=xyz(x,i+l,j)*.5f+xyz(*best,pick+l,j)*.5f;
+            float p=xyz(x,i+l,j)*replay_weight_+xyz(*best,pick+l,j)*(1-replay_weight_);
             std::memcpy(mid.data()+(i+l)*x.stride+x.offset+4*j,&p,4);
         }
         moved=true;
@@ -3442,9 +3508,12 @@ void D3D12Backend::ResizeSwap() {
     uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
     uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
     if (w == bb_w_ && h == bb_h_) return;
-    Flush();
-    for (auto& f : frames_) {
-        if (f.fence) WaitFence(f.fence);
+    // Both lists may be ahead of the GPU with back buffers in them.
+    Submit(true);
+    if (!showing_) DeliverReports();
+    if (show_.fence_value) {
+        show_.fence->SetEventOnCompletion(show_.fence_value, event_);
+        WaitForSingleObject(event_, INFINITE);
     }
     for (auto& b : bb_) b.Reset();
     HRESULT hr = swap_->ResizeBuffers(kFrames, w, h, DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -3637,19 +3706,28 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
     Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
 }
 
-// vrr: up as soon as it is ready, the pacing is the game's (app::Pace) and the in-between frame's own timer; a
-// variable refresh display follows, any other may tear. Off, vsync waits for the screen.
+// Synced, the newest picture handed over goes up at the next refresh, whole. Nothing waits here: app::Pacer hands over
+// one for each refresh. With VRR the screen follows the pictures. With both off a picture can go up mid-refresh.
 HRESULT D3D12Backend::SwapPresent() {
     const app::Settings& s = app::Get();
-    bool sync = !s.vrr && s.vsync;
-    bool wait = sync && !(s.interp && app::PairFrames(s, app::RefreshRate()) == app::Pairing::Latest);
-    UINT interval = wait ? 1 : 0;
+    app::Sync sync = app::SyncOf(s);
+    if (s.interp) sync = app::Interpolated(sync, app::RefreshHz());
+    HRESULT hr = swap_->Present(0, sync != app::Sync::VSync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
 #ifdef FS2_STABILITY_TESTS
-    // every second refresh: a screen half as fast
-    static const bool slow = std::getenv("FS2_TEST_SLOW_SCREEN") != nullptr;
-    if (slow && wait) interval = 2;
+    // when each picture reached the screen, as Windows tells it
+    static FILE* out = std::getenv("FS2_TEST_CADENCE") ? _wfopen((app::ExeDir() / "screen.tsv").c_str(), L"w") : nullptr;
+    if (out) {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        DXGI_FRAME_STATISTICS st{};
+        UINT id = 0;
+        swap_->GetLastPresentCount(&id);
+        HRESULT got = swap_->GetFrameStatistics(&st);
+        fprintf(out, "%lld\t%u\t%u\t%lld\t%lx\n", now.QuadPart, id, st.PresentCount, st.SyncQPCTime.QuadPart, (unsigned long)got);
+        fflush(out);
+    }
 #endif
-    return swap_->Present(interval, !sync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    return hr;
 }
 
 void D3D12Backend::ReleaseOldTextures() {
@@ -3675,12 +3753,15 @@ void D3D12Backend::ResetFrame() {
         WaitFence(f.fence);
         g_perf.wait += PerfMs(perf_wait);
     }
+    ReadStamps();
     f.alloc->Reset();
     f.garbage.clear();
     f.used = 0;
     f.srv = 0;
     cl_->Reset(f.alloc.Get(), nullptr);
     Begin();
+    aux_id_++;
+    TimeStamp(0);
     if (!geo_log_.empty()) {
         prior_markers_.swap(markers_); markers_.clear();
         if (frame_ % 120 < 2 && diag::Perf()) {
@@ -3756,8 +3837,11 @@ void D3D12Backend::Present(const Surface& front) {
     if (t) presented_.insert(t->data);
     out_.state = out_t_.res ? out_t_.state : out_.state;
 
-    if (t) DumpPresented(*t, replay_dumped_ ? "interp" : "frame");
-    // under temporal anti-aliasing the picture shown is the library's output; an interpolated one moved half as far
+    if (t) {
+        DumpPresented(*t, "frame");
+        SaveDumps();
+    }
+    // under temporal anti-aliasing the picture shown is the library's output
     Target* shown = t;
     // FS2_MV_DUMP=seconds (tests): the colour and the motion vectors of 3 presents, raw, for checking the motion
     static const double mv_dump_at = std::getenv("FS2_MV_DUMP") ? std::atof(std::getenv("FS2_MV_DUMP")) : -1;
@@ -3781,6 +3865,8 @@ void D3D12Backend::Present(const Surface& front) {
         if (Target* o = Upscale(*t, depth32_, mv_, mask_, jit_x_, jit_y_, 1.0f)) shown = o;
     uint32_t bi = swap_->GetCurrentBackBufferIndex();
     DrawFrame(shown, bi);
+    renders_ = 1;
+    TimeStamp(1);
     Submit(false);
     DeliverReports();
     auto perf_swap = PerfClock::now();
@@ -3942,7 +4028,8 @@ Target* D3D12Backend::Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask,
     in.jitter_y = jy * jsy;
     in.motion_scale = motion_scale * mvs;
     in.sharpness = float(set.upscaler_sharpness) / 100.0f;
-    in.dt_ms = float(std::chrono::duration<double, std::milli>(now - up_last_).count());
+    in.dt_ms = up_ms_ > 0 ? up_ms_ : float(std::chrono::duration<double, std::milli>(now - up_last_).count());
+    up_ms_ = 0;
     up_last_ = now;
     bool ok = up_->Dispatch(cl_.Get(), in);
     // the library leaves its own pipeline and heaps bound
@@ -3963,42 +4050,91 @@ Target* D3D12Backend::Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask,
     return &out_t_;
 }
 
-// The finished frame's front buffer is copied aside and the replay may begin: false when a flush reused the upload
-// ring this frame, so the uploads the replay would reuse are gone
-bool D3D12Backend::BeginReplay(const Surface& front) {
+// a copy of a finished picture, kept until it is shown; its number, -1 when there is no memory for it
+int D3D12Backend::Keep(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, const Target& like) {
+    D3D12_RESOURCE_DESC d = res->GetDesc();
+    if (d.SampleDesc.Count != 1) return -1;
+    d.Flags = D3D12_RESOURCE_FLAG_NONE;
+    auto fits = [&](const Kept& p) {
+        if (!p.t.res) return false;
+        D3D12_RESOURCE_DESC have = p.t.res->GetDesc();
+        return have.Width == d.Width && have.Height == d.Height && have.Format == d.Format;
+    };
+    size_t at = pictures_.size();
+    for (size_t i = 0; i < pictures_.size(); i++) {
+        if (pictures_[i].used) continue;
+        at = i;
+        if (fits(pictures_[i])) break;
+    }
+    if (at == pictures_.size()) {
+        if (at >= 24) return -1;
+        pictures_.emplace_back();
+    }
+    Kept& p = pictures_[at];
+    if (!fits(p)) {
+        if (p.t.res) Release(p.t.res);
+        p.t = Target{};
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                 IID_PPV_ARGS(&p.t.res))))
+            return -1;
+        p.t.state = D3D12_RESOURCE_STATE_COPY_DEST;
+    }
+    p.t.fmt = like.fmt;
+    p.t.w = like.w;
+    p.t.h = like.h;
+    p.t.gw = like.gw;
+    p.t.gh = like.gh;
+    p.used = true;
+    Transition(res, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Transition(p.t.res.Get(), p.t.state, D3D12_RESOURCE_STATE_COPY_DEST);
+    cl_->CopyResource(p.t.res.Get(), res);
+    // read by the present list while the next frame's list is recorded: leave no transition to either
+    Transition(p.t.res.Get(), p.t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    return int(at);
+}
+
+// the picture through the upscaler when one is on, then kept
+int D3D12Backend::Finish(Target& t, Aux& depth, Aux& motion, Aux& mask, float jx, float jy, float weight, bool up) {
+    if (up && UpActive()) {
+        // Motion runs from the frame before to this picture. The library wants it from the picture before.
+        const float scale = (weight - up_weight_) / weight;
+        up_ms_ = (weight - up_weight_) * 1000.0f / 60;
+        if (out_t_.res) out_.state = out_t_.state;
+        Target* o = Upscale(t, depth, motion, mask, jx, jy, scale);
+        up_weight_ = weight;
+        if (o) {
+            int n = Keep(o->res.Get(), o->state, *o);
+            out_.state = o->state;
+            return n;
+        }
+    }
+    return Keep(t.res.Get(), t.state, t);
+}
+
+// the GPU starts on what was recorded while the rest of the frame is
+void D3D12Backend::Kick() {
+    Submit(false);
+    cl_->Reset(CurrentFrame().alloc.Get(), nullptr);
+    Begin();
+}
+
+// The finished frame's front buffer is copied aside and replays may begin: false when a flush reused the upload
+// ring this frame, so the uploads a replay would reuse are gone
+bool D3D12Backend::HoldFrame(const Surface& front) {
     held_ok_ = false;
+    renders_ = 1;
     if (ring_resets_ != frame_resets_ || cap_ || ext_) return false;
-    // room for the replay's constants: two uploads a draw
-    if (CurrentFrame().used + geo_log_.size() * 8192 + (1ull << 20) > kUploadSize - kUploadReserve) return false;
     Target* t = EnsureTarget(front, false);
     if (!t || !t->res) return false;
     if (LatchCpuWrite(*t)) UploadTarget(*t, front);
     Resolve(*t);
-    D3D12_RESOURCE_DESC d = t->res->GetDesc();
-    if (d.SampleDesc.Count != 1) return false;
-    if (!held_res_ || held_res_->GetDesc().Width != d.Width || held_res_->GetDesc().Height != d.Height ||
-        held_res_->GetDesc().Format != d.Format) {
-        if (held_res_) Release(held_res_);
-        held_res_.Reset();
-        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-        d.Flags = D3D12_RESOURCE_FLAG_NONE;
-        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST,
-                                                 nullptr, IID_PPV_ARGS(&held_res_))))
-            return false;
-        held_ = Target{};
-        held_.state = D3D12_RESOURCE_STATE_COPY_DEST;
-    }
-    held_.res = held_res_;
-    held_.fmt = t->fmt;
-    held_.w = t->w;
-    held_.h = t->h;
-    held_.gw = t->gw;
-    held_.gh = t->gh;
-    Transition(t->res.Get(), t->state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    Transition(held_res_.Get(), held_.state, D3D12_RESOURCE_STATE_COPY_DEST);
-    cl_->CopyResource(held_res_.Get(), t->res.Get());
+    presented_.insert(t->data);
+    held_ = Keep(t->res.Get(), t->state, *t);
+    if (held_ < 0) return false;
     held_ok_ = true;
     held_up_ = false;
+    up_weight_ = 0;
     if (UpActive() && main_ds_ && IsMain(t) && mv_.res && mask_.res && DepthToR32(*main_ds_, held_depth_)) {
         EnsureAux(held_mv_, mv_.fmt, mv_.w, mv_.h, false, false);
         EnsureAux(held_mask_, mask_.fmt, mask_.w, mask_.h, false, false);
@@ -4008,11 +4144,141 @@ bool D3D12Backend::BeginReplay(const Surface& front) {
         held_jit_y_ = jit_y_;
         held_up_ = true;
     }
+    Kick();
+    return true;
+}
+
+bool D3D12Backend::BeginReplay(float weight) {
+    if (!held_ok_ || ring_resets_ != frame_resets_) return false;
+    // room for the replay's constants, two uploads a draw, and its texture views
+    if (CurrentFrame().used + geo_log_.size() * 8192 + (1ull << 20) > kUploadSize - kUploadReserve) return false;
+    if (CurrentFrame().srv + geo_log_.size() * 8 + 64 > srv_per_) return false;
     NextJitter();
     replay_ = true;
     replay_seq_ = 0;
+    replay_weight_ = weight;
+    aux_id_++;
+    renders_++;
+    for (auto& [i, m] : prior_markers_) m.used = 0;
     bound_rt_ = bound_ds_ = nullptr;
     return true;
+}
+
+int D3D12Backend::EndReplay(const Surface& front) {
+    replay_ = false;
+    Target* t = EnsureTarget(front, false);
+    if (!t || !t->res) return -1;
+    Resolve(*t);
+    DumpPresented(*t, "interp");
+    const bool up = UpActive() && main_ds_ && IsMain(t) && mv_.res && mask_.res && DepthToR32(*main_ds_, depth32_);
+    int n = Finish(*t, depth32_, mv_, mask_, jit_x_, jit_y_, replay_weight_, up);
+    Kick();
+    return n;
+}
+
+int D3D12Backend::KeepHeld() {
+    if (!held_ok_) return -1;
+    held_ok_ = false;
+    Target t = pictures_[size_t(held_)].t;
+    DumpPresented(t, "real");
+    int n = held_;
+    if (held_up_ && UpActive()) {
+        n = Finish(t, held_depth_, held_mv_, held_mask_, held_jit_x_, held_jit_y_, 1, true);
+        pictures_[size_t(held_)].t.state = t.state;
+        if (n >= 0) pictures_[size_t(held_)].used = false;
+        else n = held_;
+    }
+    Transition(pictures_[size_t(held_)].t.res.Get(), pictures_[size_t(held_)].t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    return n;
+}
+
+void D3D12Backend::EndFrame() {
+    PerfScope perf_present{g_perf.present};
+    if (held_ok_) DropPicture(held_);
+    held_ok_ = false;
+    SaveDumps();
+    TimeStamp(1);
+    Submit(false);
+    DeliverReports();
+    presents_++;
+    presents_seen_.store(presents_);
+    frame_++;
+    ReleaseOldTextures();
+    ResetFrame();
+    if (diag::Perf()) LogPerf();
+    ApplySettings();
+}
+
+// The present list has its own allocators, uploads, views and fence, so a picture can go up between two draws of the
+// next frame without touching that frame's list. Swapped in, every helper records into it.
+void D3D12Backend::SwapLists() {
+    std::swap(cl_, show_.cl);
+    std::swap(fence_, show_.fence);
+    std::swap(fence_value_, show_.fence_value);
+    std::swap(frames_, show_.frames);
+    std::swap(frame_, show_.frame);
+    std::swap(upload_size_, show_.upload_size);
+    std::swap(srv_base_, show_.srv_base);
+    std::swap(srv_per_, show_.srv_per);
+    std::swap(bound_rt_, show_.bound_rt);
+    std::swap(bound_ds_, show_.bound_ds);
+    std::swap(ring_resets_, show_.ring_resets);
+    showing_ = !showing_;
+}
+
+void D3D12Backend::ShowPicture(int n) {
+    if (n < 0 || size_t(n) >= pictures_.size() || !pictures_[size_t(n)].used) return;
+    PerfScope perf_present{g_perf.present};
+    SwapLists();
+    Frame& f = CurrentFrame();
+    if (f.fence && fence_->GetCompletedValue() < f.fence) WaitFence(f.fence);
+    f.alloc->Reset();
+    f.garbage.clear();
+    f.used = 0;
+    f.srv = 0;
+    cl_->Reset(f.alloc.Get(), nullptr);
+    Begin();
+    ResizeSwap();
+    if (ramp_dirty_) UploadGammaRamp();
+    Transition(lut_.Get(), lut_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Target& t = pictures_[size_t(n)].t;
+    DrawFrame(&t, swap_->GetCurrentBackBufferIndex());
+    Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Submit(false);
+    auto perf_swap = PerfClock::now();
+    CheckPresent(dev_.Get(), SwapPresent());
+    g_perf.swap += PerfMs(perf_swap);
+    frame_++;
+    SwapLists();
+    CountFps();
+}
+
+// Only the present list and later frames touch it, both after this on the queue.
+void D3D12Backend::DropPicture(int n) {
+    if (n >= 0 && size_t(n) < pictures_.size()) pictures_[size_t(n)].used = false;
+}
+
+// the GPU's clock at a frame's first command and after its last; read when the frame's slot comes round again
+void D3D12Backend::TimeStamp(int which) {
+    if (!stamp_heap_ || showing_ || (which && !stamp_open_)) return;
+    stamp_open_ = !which;
+    UINT at = UINT(frame_ % kFrames) * 2 + UINT(which);
+    cl_->EndQuery(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at);
+    if (which) {
+        cl_->ResolveQueryData(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at - 1, 2, stamp_rb_.Get(), (at - 1) * 8);
+        stamped_[frame_ % kFrames] = ring_resets_ == frame_resets_ ? renders_ : 0;
+    }
+}
+
+void D3D12Backend::ReadStamps() {
+    uint32_t& renders = stamped_[frame_ % kFrames];
+    if (!renders || !stamps_) return;
+    const uint64_t* t = stamps_ + (frame_ % kFrames) * 2;
+    if (t[1] > t[0] && stamp_hz_) {
+        double ms = double(t[1] - t[0]) * 1000 / double(stamp_hz_) / renders;
+        if (ms < 100) gpu_ms_ += (ms - gpu_ms_) * 0.1;
+    }
+    renders = 0;
 }
 
 void D3D12Backend::DumpPresented(Target& t, const char* kind) {
@@ -4024,7 +4290,6 @@ void D3D12Backend::DumpPresented(Target& t, const char* kind) {
     }();
     static const auto start = std::chrono::steady_clock::now();
     bool interp = !std::strcmp(kind, "interp");
-    replay_dumped_ = false;
     if (at < 0 || std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < at || dump_n_ >= 24)
         return;
     uint64_t n = dump_n_++;
@@ -4033,32 +4298,16 @@ void D3D12Backend::DumpPresented(Target& t, const char* kind) {
     std::filesystem::create_directories(cap_dir_, ec);
     char name[48];
     snprintf(name, sizeof(name), "%06llu_%s", (unsigned long long)n, interp ? "interp" : kind);
-    CapSave(t, name);
+    // Saving waits for the GPU and starts the upload ring over, which would end this frame's replays.
+    if (int kept = Keep(t.res.Get(), t.state, t); kept >= 0) dumps_.push_back({kept, name});
 }
 
-// the held frame, presented after the interpolated one
-void D3D12Backend::PresentHeld() {
-    if (!held_ok_) return;
-    held_ok_ = false;
-    PerfScope perf_present{g_perf.present};
-    ResizeSwap();
-    if (ramp_dirty_) UploadGammaRamp();
-    Transition(lut_.Get(), lut_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    DumpPresented(held_, "real");
-    // the held frame after the interpolated one: half its motion is left
-    Target* shown = &held_;
-    if (held_up_ && UpActive())
-        if (Target* o = Upscale(held_, held_depth_, held_mv_, held_mask_, held_jit_x_, held_jit_y_, 0.5f)) shown = o;
-    uint32_t bi = swap_->GetCurrentBackBufferIndex();
-    DrawFrame(shown, bi);
-    Submit(false);
-    auto perf_swap = PerfClock::now();
-    CheckPresent(dev_.Get(), SwapPresent());
-    g_perf.swap += PerfMs(perf_swap);
-    frame_++;
-    ResetFrame();
-    CountFps();
-    ApplySettings();  // the menu may have changed them over this picture
+void D3D12Backend::SaveDumps() {
+    for (auto& [kept, name] : dumps_) {
+        CapSave(pictures_[size_t(kept)].t, name.c_str());
+        DropPicture(kept);
+    }
+    dumps_.clear();
 }
 
 void D3D12Backend::ApplySettings() {

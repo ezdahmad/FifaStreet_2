@@ -18,7 +18,9 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cmath>
 #include <cwchar>
+#include <mutex>
 #include <thread>
 
 #include <imgui.h>
@@ -143,7 +145,20 @@ void ApplyNow() {
         dm.dmPelsWidth = s.width;
         dm.dmPelsHeight = s.height;
         dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-        g_mode_changed = ChangeDisplaySettingsExW(mi.szDevice, &dm, nullptr, CDS_FULLSCREEN, nullptr) == DISP_CHANGE_SUCCESSFUL;
+        auto change = [&] { return ChangeDisplaySettingsExW(mi.szDevice, &dm, nullptr, CDS_FULLSCREEN, nullptr) == DISP_CHANGE_SUCCESSFUL; };
+        // Without a rate Windows can fall back to 60 Hz. Keep the desktop's, or the nearest one below it.
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        for (DWORD i = 0; EnumDisplaySettingsW(mi.szDevice, i, &mode); ++i)
+            if (mode.dmPelsWidth == s.width && mode.dmPelsHeight == s.height && mode.dmBitsPerPel == 32 &&
+                !(mode.dmDisplayFlags & DM_INTERLACED) && mode.dmDisplayFrequency <= desktop.dmDisplayFrequency + 1)  // 143.98 reads as 143 or 144
+                dm.dmDisplayFrequency = std::max(dm.dmDisplayFrequency, mode.dmDisplayFrequency);
+        if (dm.dmDisplayFrequency > 1) {
+            dm.dmFields |= DM_DISPLAYFREQUENCY;
+            g_mode_changed = change();
+            dm.dmFields &= ~DM_DISPLAYFREQUENCY;
+        }
+        if (!g_mode_changed) g_mode_changed = change();
         if (!g_mode_changed) VideoDisplayFailed();
         GetMonitorInfoW(mon, &mi);
     }
@@ -344,10 +359,28 @@ std::recursive_mutex& UiLock() {
 void ApplyDisplay() { PostMessageW(g_hwnd, kApplyDisplay, 0, 0); }
 void OpenGameWindow(bool apply) { SendMessageW(g_hwnd, kOpenWindow, apply, 0); }
 
+// The rate Windows drives a monitor at, exact: EnumDisplaySettings says 59 for 59.94 and 143 for 143.86.
+static double ExactRate(const wchar_t* device) {
+    UINT32 paths = 0, modes = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths, &modes) != ERROR_SUCCESS) return 0;
+    std::vector<DISPLAYCONFIG_PATH_INFO> path(paths);
+    std::vector<DISPLAYCONFIG_MODE_INFO> mode(modes);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path.data(), &modes, mode.data(), nullptr) != ERROR_SUCCESS)
+        return 0;
+    for (UINT32 i = 0; i < paths; i++) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+        name.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(name), path[i].sourceInfo.adapterId, path[i].sourceInfo.id};
+        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || std::wcscmp(name.viewGdiDeviceName, device)) continue;
+        const auto& rate = path[i].targetInfo.refreshRate;
+        return rate.Denominator ? double(rate.Numerator) / rate.Denominator : 0;
+    }
+    return 0;
+}
+
 // the game window's monitor's refresh rate, read again each second (a mode change, a move to another monitor); 0
 // when unreadable
-uint32_t RefreshRate() {
-    static std::atomic<uint32_t> rate{0};
+double RefreshHz() {
+    static std::atomic<double> rate{0};
     static std::atomic<ULONGLONG> next{0};
     if (ULONGLONG now = GetTickCount64(); now >= next) {
         next = now + 1000;
@@ -355,32 +388,147 @@ uint32_t RefreshRate() {
         mi.cbSize = sizeof(mi);
         DEVMODEW mode{};
         mode.dmSize = sizeof(mode);
-        rate = GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi) &&
-                       EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1
-                   ? mode.dmDisplayFrequency
-                   : 0;
+        double hz = 0;
+        if (GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi) &&
+            EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1) {
+            hz = ExactRate(mi.szDevice);
+            // an interlaced or virtual mode can report something else there
+            if (std::fabs(hz - mode.dmDisplayFrequency) > 1.5) hz = mode.dmDisplayFrequency;
+        }
 #ifdef FS2_STABILITY_TESTS
-        if (std::getenv("FS2_TEST_SLOW_SCREEN")) rate = std::atoi(std::getenv("FS2_TEST_SLOW_SCREEN"));
+        if (std::getenv("FS2_TEST_SCREEN")) hz = std::atof(std::getenv("FS2_TEST_SCREEN"));
 #endif
+        rate = hz;
     }
     return rate;
 }
+uint32_t RefreshRate() { return uint32_t(std::lround(RefreshHz())); }
+
+static double NowMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+static std::mutex g_screen_lock;
+static ScreenClock g_screen;
+static std::atomic<double> g_steer{0};
+
+// Where the screen is in its refresh, read from the graphics driver. Waiting for the refresh instead
+// (IDXGIOutput::WaitForVBlank) went with an uneven refresh rate on a G-SYNC screen in fullscreen.
+class ScanReader {
+public:
+    ScanReader() {
+        HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+        if (!gdi) return;
+        open_ = reinterpret_cast<Call>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromHdc"));
+        close_ = reinterpret_cast<Call>(GetProcAddress(gdi, "D3DKMTCloseAdapter"));
+        scan_ = reinterpret_cast<Call>(GetProcAddress(gdi, "D3DKMTGetScanLine"));
+    }
+    void Open(const MONITORINFOEXW& mi) {
+        Close();
+        if (!open_ || !close_ || !scan_) return;
+        HDC dc = CreateDCW(nullptr, mi.szDevice, nullptr, nullptr);
+        if (!dc) return;
+        OpenArgs a{};
+        a.dc = dc;
+        if (open_(&a) == 0) adapter_ = a.adapter, source_ = a.source;
+        DeleteDC(dc);
+    }
+    void Close() {
+        if (adapter_) close_(&adapter_);
+        adapter_ = lines_ = reads_ = 0;
+    }
+    bool IsOpen() const { return adapter_ != 0; }
+    // when the refresh now on its way began, in the time of NowMs; 0 when it cannot be told
+    double Began(double period) {
+        if (!adapter_) return 0;
+        ScanArgs a{adapter_, source_, FALSE, 0};
+        const double before = NowMs();
+        if (scan_(&a) != 0) return Close(), 0;
+        const double after = NowMs();
+        lines_ = std::max(lines_, a.line + 1);
+        // between two pictures the line says nothing, and an interrupted reading is late
+        if (a.blank || after - before > 0.1 || ++reads_ < 50) return 0;
+        return (before + after) / 2 - period * a.line / lines_;
+    }
+
+private:
+    // from d3dkmthk.h, which the build does not have
+    struct OpenArgs { HDC dc; UINT adapter; LUID luid; UINT source; };
+    struct ScanArgs { UINT adapter; UINT source; BOOLEAN blank; UINT line; };
+    using Call = LONG(APIENTRY*)(void*);
+    Call open_ = nullptr, close_ = nullptr, scan_ = nullptr;
+    UINT adapter_ = 0, source_ = 0, lines_ = 0, reads_ = 0;
+};
+
+static std::atomic<ULONGLONG> g_screen_wanted{0};
+
+// Follows the refreshes while a picture has to meet one.
+static void WatchScreen() {
+    ScanReader scan;
+    HMONITOR on = nullptr;
+    double at = 0, opened = 0;
+    for (;;) {
+        Sleep(3);
+        if (GetTickCount64() - g_screen_wanted > 500) {
+            scan.Close();
+            on = nullptr;
+            Sleep(50);
+            continue;
+        }
+        const double hz = RefreshHz();
+        if (hz <= 0) continue;
+        HMONITOR monitor = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY);
+        // also after a mode change, and again when the driver stopped answering (the screen slept)
+        if (monitor != on || hz != at || (!scan.IsOpen() && NowMs() - opened > 1000)) {
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(monitor, &mi)) scan.Open(mi);
+            on = monitor;
+            at = hz;
+            opened = NowMs();
+        }
+        double began = scan.Began(1000 / hz);
+#ifdef FS2_STABILITY_TESTS
+        static const bool simulated = std::getenv("FS2_TEST_SCREEN") != nullptr;
+        if (simulated) began = 0;
+#endif
+        std::lock_guard lock(g_screen_lock);
+        if (began > 0) Track(g_screen, 1000 / hz, began);
+        else if (std::fabs(g_screen.period * hz - 1000) > 1) g_screen = {1000 / hz, NowMs(), 0};
+    }
+}
+
+ScreenClock Screen(bool follow) {
+    if (!follow) return {RefreshHz() > 0 ? 1000 / RefreshHz() : 0, NowMs(), 0};
+    g_screen_wanted = GetTickCount64();
+    static std::once_flag once;
+    std::call_once(once, [] { std::thread(WatchScreen).detach(); });
+    std::lock_guard lock(g_screen_lock);
+    return g_screen;
+}
+
+double GamePeriod() {
+    const Settings& s = Get();
+    if (s.fps_cap <= kFpsCapRefresh) return 0;
+    const double hz = RefreshHz();
+    if (s.fps_cap == 60 && Multiple(hz) && (s.interp ? Interpolated(SyncOf(s), hz) : SyncOf(s)) == Sync::VSync)
+        return 1000 / hz * Multiple(hz);
+    return 1000.0 / s.fps_cap;
+}
+void SteerGame(double ms) { g_steer = ms; }
 
 void Pace() {
     using clock = std::chrono::steady_clock;
     static clock::time_point next = clock::now();
-    uint32_t cap = Get().fps_cap;
+    double ms = GamePeriod();
     // a few under the refresh rate, so a variable refresh display stays in its range and vsync never waits a whole
     // refresh
-    constexpr uint32_t kRefreshMargin = 3;
-    if (cap == kFpsCapRefresh) cap = RefreshRate() > kRefreshMargin ? RefreshRate() - kRefreshMargin : 0;
+    constexpr double kRefreshMargin = 3;
+    if (Get().fps_cap == kFpsCapRefresh && RefreshHz() > kRefreshMargin) ms = 1000 / (RefreshHz() - kRefreshMargin);
     auto now = clock::now();
-    if (!cap) {
+    if (ms <= 0) {
         next = now;
         return;
     }
-    auto period = std::chrono::nanoseconds(1000000000ull / cap);
-    next += period;
+    auto period = std::chrono::nanoseconds(int64_t(ms * 1e6));
+    next += period + std::chrono::nanoseconds(int64_t(g_steer.exchange(0) * 1e6));
     // Recover from a missed deadline without a burst of catch-up frames.
     if (next < now - period / 2) next = now;
     while (clock::now() + std::chrono::milliseconds(2) < next) Sleep(1);

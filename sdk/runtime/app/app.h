@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "app/pacing.h"
+
 namespace input {
 struct Pad;
 }
@@ -54,19 +56,7 @@ struct Settings {
     std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
 };
 
-// With vsync every picture waits for a refresh. A screen too slow for both pictures of an interpolated pair would hold
-// the game back: 60 Hz ran it at half speed.
-enum class Pairing {
-    Wait,    // both fit
-    Latest,  // more than one fits: each refresh shows the newest picture, without waiting or tearing
-    Off,     // no room for in-between pictures
-};
-inline Pairing PairFrames(const Settings& s, uint32_t refresh) {
-    if (!s.vsync || s.vrr || !refresh) return Pairing::Wait;
-    const uint32_t fps = s.fps_cap > kFpsCapRefresh ? s.fps_cap : 60;
-    if (refresh + 2 >= fps * 2) return Pairing::Wait;  // 119.88 Hz reads as 119
-    return refresh * 2 >= fps * 3 ? Pairing::Latest : Pairing::Off;
-}
+inline Sync SyncOf(const Settings& s) { return s.vrr ? Sync::Variable : s.vsync ? Sync::VSync : Sync::Off; }
 
 Settings& Get();
 void OpenVideo();
@@ -159,5 +149,9 @@ extern const GameInfo kGame;
 // sleeps out the rest of the frame for the fps cap
 void Pace();
 uint32_t RefreshRate();  // of the game window's monitor, 0 when unreadable; any thread
+double RefreshHz();      // the same, exact
+ScreenClock Screen(bool follow);  // that monitor's refreshes; follow: also when they begin
+double GamePeriod();     // milliseconds a game frame lasts, 0 without a cap
+void SteerGame(double ms);  // the next game frame starts this much later
 
 }  // namespace app

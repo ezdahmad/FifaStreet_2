@@ -17,6 +17,7 @@ std::filesystem::path ExeDir(){return std::filesystem::temp_directory_path()/("f
 void* Window(){return nullptr;}
 void ApplyDisplay(){}
 uint32_t RefreshRate(){return 60;}
+double RefreshHz(){return 60;}
 std::recursive_mutex& UiLock(){static std::recursive_mutex m;return m;}
 }
 int main(){
@@ -79,15 +80,19 @@ int main(){
     hit(Left);assert(AaName(draft)=="SMAA 1x");
     hit(Right);assert(AaName(draft)=="MSAA 2x");
     hit(Right);assert(AaName(draft)=="MSAA 4x");
-    hit(Right);assert(AaName(draft)=="Off"&&!Enabled(Quality)&&Enabled(Scale));
-    row=Upscale;hit(Right);assert(draft.upscaler=="dlss"&&draft.upscaler_mode=="quality"&&!Enabled(AntiAlias));
+    hit(Right);assert(AaName(draft)=="Off"&&!Visible(Quality)&&Visible(Scale));
+    row=Upscale;hit(Right);assert(draft.upscaler=="dlss"&&draft.upscaler_mode=="quality"&&!Visible(AntiAlias)&&!Visible(Scale)&&!Visible(Sharpness));
     row=Quality;hit(Left);assert(draft.upscaler_mode=="performance");
-    row=Upscale;hit(Left);assert(Enabled(AntiAlias)&&draft.upscaler=="off");
+    row=Upscale;hit(Left);assert(Visible(AntiAlias)&&draft.upscaler=="off");
     row=AntiAlias;hit(Right);assert(draft.anti_aliasing=="smaa");
     row=ModeRow;
     hit(Down);hit(Down);hit(Right);assert(draft.interp&&!Get().interp);
-    hit(Down);hit(Down);hit(Right);assert(!Enabled(Sync));hit(Up);assert(row==Frames);
-    hit(Up);hit(Up);hit(Up);assert(row==Test);
+    // One row for VSync, VRR and off.
+    hit(Down);assert(row==SyncRow&&SyncOf(draft)==Sync::VSync);
+    hit(Right);assert(SyncOf(draft)==Sync::Variable);hit(Right);assert(SyncOf(draft)==Sync::Off&&!draft.vsync&&!draft.vrr);
+    hit(Right);assert(SyncOf(draft)==Sync::VSync&&draft.vsync);
+    supportedVRR=false;hit(Right);assert(SyncOf(draft)==Sync::Off);hit(Right);supportedVRR=true;
+    hit(Up);hit(Up);hit(Up);hit(Up);assert(row==Test);
     hit(Accept);assert(Get().interp&&deadline);deadline=1;frame();assert(!deadline&&!Get().interp);
     hit(Accept);fail=true;frame();assert(!deadline&&!Get().interp&&!fail);
     hit(Accept);hit(Back);assert(!deadline&&!Get().interp);
@@ -105,12 +110,6 @@ int main(){
     std::ofstream(file)<<"upscaler='FSR3'\nupscaler_mode='ultra'\nanti_aliasing='x'\nrender_percent=0\nanisotropic_filtering=99\n";
     Get()={};Load();assert(Get().upscaler=="off"&&Get().upscaler_mode=="native"&&AaName(Get())=="MSAA 4x");
     assert(Get().render_percent==50&&Get().aniso==16);
-    // VSync shows both pictures of a pair only where the screen has a refresh for each.
-    Settings pair;
-    assert(PairFrames(pair,60)==Pairing::Off&&PairFrames(pair,75)==Pairing::Off&&PairFrames(pair,100)==Pairing::Latest);
-    assert(PairFrames(pair,119)==Pairing::Wait&&PairFrames(pair,143)==Pairing::Wait&&PairFrames(pair,0)==Pairing::Wait);
-    pair.vrr=true;assert(PairFrames(pair,60)==Pairing::Wait);
-    pair.vrr=false;pair.vsync=false;assert(PairFrames(pair,60)==Pairing::Wait);
     sampleMask=2|4|8;
     for(unsigned n:{2u,8u}){
         std::ofstream(file)<<"anti_aliasing='msaa"<<n<<"'\n";
