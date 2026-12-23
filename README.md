@@ -58,7 +58,7 @@ The 2.2.0 mod adds space between the Skill Bills and Player labels and their num
 
 Press **F11** or open **Options > Options > Display & Graphics**. Use the arrow keys or D-pad to change resolution, render scale, texture filtering, VSync, VRR and frame interpolation. Compatible systems can also use DLSS, FSR or XeSS.
 
-**Anti-Aliasing** defaults to **MSAA 4x**. If 4x is unavailable, the game uses 2x where supported, then Off. Choose **SMAA 1x** for lower GPU load or **MSAA 8x** for smoother edges. Set **Upscaler** to **Off** to choose anti-aliasing separately.
+**Anti-Aliasing** defaults to **MSAA 4x**. If your GPU lacks the selected level, the game uses the next lower one it supports, then Off. Choose **SMAA 1x** for lower GPU load or **MSAA 8x** for smoother edges. Set **Upscaler** to **Off** to choose anti-aliasing separately.
 
 The **Notes** strip explains the highlighted setting. VRR requires a compatible monitor with adaptive sync enabled and overrides VSync.
 

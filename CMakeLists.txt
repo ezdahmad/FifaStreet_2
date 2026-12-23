@@ -46,15 +46,15 @@ endif()
 add_subdirectory(video)
 add_dependencies(FIFAStreet2 LaunchVideo)
 
-# Copy the built-in standard and widescreen HUD fonts alongside local builds.
+# Copy the built-in standard and widescreen HUD fonts and the startup font alongside local builds.
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/resources/fonts")
-foreach(font fonts.big widescrn.big)
+foreach(font fonts.big widescrn.big startup.bgra)
     configure_file("resources/fonts/${font}" "resources/fonts/${font}" COPYONLY)
 endforeach()
 
 # Remade performance overlay and Windows counters
 enable_language(RC)
-target_sources(FIFAStreet2 PRIVATE src/common/remade_osd.c resources/remade.rc)
+target_sources(FIFAStreet2 PRIVATE src/common/remade_osd.c resources/remade.rc resources/remade.manifest)
 target_include_directories(FIFAStreet2 PRIVATE resources)
 target_link_libraries(FIFAStreet2 PRIVATE pdh user32 gdi32)
 

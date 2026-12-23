@@ -3,3 +3,9 @@
 *.sh text eol=lf
 *.ps1 text eol=crlf
 *.md text eol=lf
+# pinned byte for byte in sdk/runtime/app/release_integrity.h
+config/game.toml text eol=crlf
+sdk/runtime/cpu/*.h text eol=crlf
+sdk/runtime/cpu/freestanding/* text eol=crlf
+sdk/xdk/*/layout.toml text eol=crlf
+sdk/tools/LLVM-LICENSE.txt text eol=crlf

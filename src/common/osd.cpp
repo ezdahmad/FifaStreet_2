@@ -1,5 +1,5 @@
 // Remade performance overlay. Toggle with F10 or start with FS2_OSD=1.
-//   "FPS 120.0 8.3 ms   CPU 31% 65Â°C   GPU 40% 60Â°C   VRAM 1.2/16.0 GB   RAM 15.4/31.9 GB"
+//   "FPS 120.0 8.3 ms   CPU 31% 65°C   GPU 40% 60°C   VRAM 1.2/16.0 GB   RAM 15.4/31.9 GB"
 // The frame rate is the runtime's count of presents, the in-between frames included; a temperature Windows does not
 // give is left out.
 #ifndef WIN32_LEAN_AND_MEAN

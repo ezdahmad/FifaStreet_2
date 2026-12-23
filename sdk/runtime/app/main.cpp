@@ -6,6 +6,7 @@
 #define NOMINMAX
 #endif
 #include <cstdio>
+#include <clocale>
 #include <cstdlib>
 #include <fstream>
 #include <windows.h>
@@ -392,6 +393,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     SetUnhandledExceptionFilter(app::WriteCrashDump);
     std::signal(SIGABRT, [](int) { app::WriteCrashDump(nullptr); });
     timeBeginPeriod(1);
+    // Match the manifest, so wide paths reach the log. Older Windows keeps its own code page for both.
+    if (GetACP() == CP_UTF8) std::setlocale(LC_CTYPE, ".UTF-8");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     bool prepareOnly = false, explicitGame = false;
     std::filesystem::path selected;

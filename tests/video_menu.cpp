@@ -106,6 +106,10 @@ int main(){
         std::ofstream(file)<<"anti_aliasing='msaa"<<n<<"'\n";
         Get()={};Load();assert(RasterSamples(Get())==n);
     }
+    // Get() still holds msaa8. Fall back one step at a time.
+    sampleMask=2|4;assert(RasterSamples(Get())==4);
+    sampleMask=2;assert(RasterSamples(Get())==2);
+    sampleMask=0;assert(RasterSamples(Get())==1);
     std::ofstream(file)<<"bad toml";assert(!SaveVideo()&&std::filesystem::file_size(file)==8);
     std::filesystem::remove(file);std::filesystem::remove(dir);
     ImGui::DestroyContext();puts("Navigation, timeout, failure, cancel, save, reload and custom settings passed");

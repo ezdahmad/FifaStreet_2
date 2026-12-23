@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include <SDL3/SDL.h>
@@ -21,6 +23,7 @@ namespace {
 // a controller takes the lowest free port when it is plugged in and keeps it until it is unplugged
 std::mutex g_lock;
 bool g_sdl = false;
+bool g_searching = false;  // SDL is starting again on a thread of its own: nothing else may call it
 SDL_Gamepad* g_pads[4] = {};
 
 void AddPad(SDL_JoystickID id) {
@@ -82,33 +85,45 @@ void MapGenericPads() {
 }
 
 // No pad taken a few seconds in: DirectInput and the raw input are turned on and the list is made again, so that a
-// generic pad shows up (they stay off while a pad works, two readers of one Xbox pad would be two players)
+// generic pad shows up (they stay off while a pad works, two readers of one Xbox pad would be two players). Windows can
+// take many seconds over it (19 s on one PC), so it runs beside the game: on the game's thread the picture stood still
 void RetryWithDirectInput() {
     static bool tried = false;
     static uint64_t since = SDL_GetTicks();
     if (tried || AnyPad() || SDL_GetTicks() - since < 6000) return;
-    tried = true;
-    SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "1");
-    SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
-    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
-    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
-        LOGR("input: SDL did not start again: %s", SDL_GetError());
-        return;
-    }
-    LOGR("input: no controller after 6 s, looking again with DirectInput");
-    int count = 0;
-    if (SDL_JoystickID* ids = SDL_GetGamepads(&count)) {
-        for (int i = 0; i < count; i++) AddPad(ids[i]);
-        SDL_free(ids);
-    }
-    MapGenericPads();
+    tried = g_searching = true;
+    std::thread([] {
+        LOGR("input: no controller after 6 s, looking again with DirectInput");
+        SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "1");
+        SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        bool started = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        {
+            std::lock_guard lock(g_lock);
+            if (started) {
+                int count = 0;
+                if (SDL_JoystickID* ids = SDL_GetGamepads(&count)) {
+                    for (int i = 0; i < count; i++) AddPad(ids[i]);
+                    SDL_free(ids);
+                }
+                MapGenericPads();
+                LOGR("input: DirectInput search finished");
+            } else {
+                g_sdl = false;
+                LOGR("input: SDL did not start again: %s", SDL_GetError());
+            }
+            g_searching = false;
+        }
+        // the devices belong to the thread that opened them, so it stays until the game exits
+        for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+    }).detach();
 }
 
 // once a millisecond at most, however many ports and threads read
 void UpdatePads() {
     static uint64_t last = 0;
     uint64_t now = SDL_GetTicks();
-    if (!g_sdl || now == last) return;
+    if (!g_sdl || g_searching || now == last) return;
     last = now;
     SDL_PumpEvents();
     SDL_Event e;

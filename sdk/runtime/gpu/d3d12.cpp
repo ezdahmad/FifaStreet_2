@@ -3436,7 +3436,7 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count, 
 void D3D12Backend::ResizeSwap() {
     HWND hwnd = static_cast<HWND>(app::Window());
     RECT rc;
-    GetClientRect(hwnd, &rc);
+    if (!GetClientRect(hwnd, &rc)) return;  // the window closed while a frame was on its way
     uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
     uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
     if (w == bb_w_ && h == bb_h_) return;

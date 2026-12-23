@@ -3,6 +3,7 @@
 #include "core/health.h"
 #include <sstream>
 #include <mutex>
+#include <thread>
 #include <io.h>
 namespace fixture {
 constexpr uint32_t kSuccess = 0;
@@ -42,6 +43,18 @@ int main() {
         ++count;
     }
     CHECK(count == 5 && fs::exists(dest / "session-other"));
+    // A scanner holding a new file only delays the backup.
+    fs::create_directory("pending");
+    std::ofstream("pending/file") << 1;
+    HANDLE scan = CreateFileW(L"pending/file", GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(scan != INVALID_HANDLE_VALUE);
+    std::error_code busy;
+    fs::rename("pending", "done", busy);
+    CHECK(busy);
+    std::thread release([scan] { Sleep(150); CloseHandle(scan); });
+    FinishSnapshot("pending", "done");
+    release.join();
+    CHECK(fs::exists("done/file") && !fs::exists("pending"));
     fs::create_directories("first/Data");
     fs::create_directories("second/data");
     std::ofstream("first/Data/One") << 1;

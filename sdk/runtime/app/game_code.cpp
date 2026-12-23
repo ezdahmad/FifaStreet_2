@@ -115,6 +115,13 @@ std::vector<Image> Images() {
 fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
 fs::path CodeDll(const Image& image) { return CacheDir() / (image.exe + L".dll"); }
 std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
+
+// xbe_recomp and Windows' tar read their arguments in the system code page: a path relative to the folder they run in
+// leaves out the game's own folder, which may have characters outside it
+std::wstring QuoteFrom(const fs::path& path, const fs::path& dir) {
+    fs::path relative = path.lexically_relative(dir);
+    return Quote(relative.empty() ? path : relative);
+}
 fs::path CompileLog() { return DataDir() / "logs" / "compile.log"; }
 
 // keeps the failed step for the message the player sees; false, to return
@@ -290,8 +297,8 @@ bool Translate(std::vector<Target>& targets, Processes& run) {
         output.write(reinterpret_cast<const char*>(target.xbe.data()), target.xbe.size());
         output.close();
         if (!output) return RecordFailure(L"Could not write the compiler input. Check free disk space.");
-        std::wstring command = Quote(CompilerDir() / "xbe_recomp.exe") + L" " + Quote(target.image->config);
-        command += L" " + Quote(xbe) + L" " + Quote(work) + L" --xdk " + Quote(CompilerDir() / "xdk");
+        std::wstring command = Quote(CompilerDir() / "xbe_recomp.exe") + L" " + QuoteFrom(target.image->config, work);
+        command += L" " + QuoteFrom(xbe, work) + L" " + QuoteFrom(work, work) + L" --xdk " + QuoteFrom(CompilerDir() / "xdk", work);
         HANDLE process = run.Start(command, work);
         if (!process) return RecordFailure(L"xbe_recomp.exe could not be started.");
         processes.push_back(process);
@@ -429,7 +436,7 @@ bool RestoreCompiler(Processes& run) {
         fs::path dir;
         ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); }
     } cleanup{scratch};
-    std::vector<HANDLE> jobs{run.Start(Quote(tar) + L" -xf " + Quote(archive), scratch)};
+    std::vector<HANDLE> jobs{run.Start(Quote(tar) + L" -xf " + QuoteFrom(archive, scratch), scratch)};
     if (!jobs.front()) {
         LOGR("Game code: Windows tar.exe unavailable, checking manually extracted tools");
         if (fs::exists(CompilerDir() / "clang.exe")) return true;

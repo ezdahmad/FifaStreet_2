@@ -23,8 +23,10 @@ static unsigned sampleMask;
 static unsigned RasterSamples(const Settings& s) {
     if(s.upscaler!="off")return 1;
     if(s.anti_aliasing=="msaa8" && (sampleMask&8))return 8;
-    if(s.anti_aliasing=="msaa4" && (sampleMask&4))return 4;
-    if((s.anti_aliasing=="msaa4" || s.anti_aliasing=="msaa2") && (sampleMask&2))return 2;
+    // An unsupported count falls back to the next lower one.
+    const bool four=s.anti_aliasing=="msaa8" || s.anti_aliasing=="msaa4";
+    if(four && (sampleMask&4))return 4;
+    if((four || s.anti_aliasing=="msaa2") && (sampleMask&2))return 2;
     return 1;
 }
 

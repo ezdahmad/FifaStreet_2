@@ -79,6 +79,9 @@ class CompilerBundleTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         remade.verify_current(bundle, built)
                     (built / name).write_bytes(good)
+            (built / 'new.h').write_bytes(b'added')
+            with self.assertRaises(ValueError):
+                remade.verify_current(bundle, built)
 
 
 if __name__ == '__main__':

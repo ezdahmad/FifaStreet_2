@@ -53,6 +53,8 @@ echo Put your own USA Xbox disc image here.> "%P%\assets\README.txt"
 > "%P%\settings.toml" echo fps_cap = 60
 >> "%P%\settings.toml" echo frame_interpolation = true
 copy /y docs\NOTICES.md "%P%\" >nul || exit /b 1
+rem the built-in 4x text
+xcopy /y /i /q resources\fonts "%P%\resources\fonts" >nul || exit /b 1
 rem on Linux/SteamOS the launcher runs "bash play.sh", which opens the same exe through Proton
 copy /y scripts\linux\play.sh "%P%\" >nul || exit /b 1
 rem Windows' own tar (libarchive) writes zip

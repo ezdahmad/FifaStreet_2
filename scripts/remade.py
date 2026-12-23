@@ -82,7 +82,12 @@ def verify_current(bundle, built):
     def lines(data):
         return data.replace(b'\r\n', b'\n')
 
-    for name in bundle.namelist():
+    known = set(bundle.namelist())
+    for source in built.rglob('*'):
+        name = 'compiler/' + source.relative_to(built).as_posix()
+        if source.is_file() and source.suffix.lower() not in ('.exe', '.dll') and name not in known:
+            raise ValueError(f'{name} is not in the approved compiler archive. See "Changing the compiler" in REMADE.md')
+    for name in known:
         source = built / name.removeprefix('compiler/')
         if name.endswith(('.exe', '.dll', '/')):
             continue

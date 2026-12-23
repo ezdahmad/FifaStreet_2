@@ -32,6 +32,17 @@ inline bool SameBytes(const fs::path& left, const fs::path& right) {
     return a.eof() && b.eof() && !a.bad() && !b.bad();
 }
 
+// Antivirus and indexers briefly open new files, and Windows refuses to rename a folder holding one.
+inline void FinishSnapshot(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    for (int i = 0; i < 20; ++i) {
+        fs::rename(from, to, ec);
+        if (!ec) return;
+        Sleep(50);
+    }
+    throw fs::filesystem_error("Cannot finish the save backup", from, to, ec);
+}
+
 inline void Snapshot(const fs::path& hdd, const fs::path& dest) {
     auto src = hdd / "E";
     if (!fs::exists(src) || !Plain(hdd) || !Plain(src)) return;
@@ -91,7 +102,7 @@ inline void Snapshot(const fs::path& hdd, const fs::path& dest) {
         marker.open(tmp / ".remade-complete", std::ios::binary);
         marker << manifest;
         marker.close();
-        fs::rename(tmp, dest / ("session-" + id));
+        FinishSnapshot(tmp, dest / ("session-" + id));
     } catch (...) {
         std::error_code ec;
         fs::remove_all(tmp, ec);
