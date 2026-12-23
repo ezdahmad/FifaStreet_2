@@ -1,12 +1,97 @@
 """Create an offline Windows release from a clean runtime staging directory."""
 from pathlib import Path
 import hashlib
+import re
+import shutil
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = '2.3.1'
 TEXTURE_VERSION = '2.2.0'
 NAME = f'FifaStreet2-Remade-{VERSION}-win64.zip'
+
+
+# Reviewed Windows x64 tools. Verify replacements against their upstream
+# distribution or a source rebuild before changing these SHA-256 pins.
+COMPILER_SHA256 = {
+    # LLVM-20.1.8-win64.exe from llvmorg-20.1.8
+    'clang.exe': '57e32b1ea2456f12f97bf802453171bbff12d56b2c486b4eca0c75343c0cda2c',
+    'lld-link.exe': '6590ac0122cd5e11fcd05cc9cd5b7ad01cb89961487b9b81c4330fb59abcb5d9',
+    # sdk/tools/recomp at 80ce48b, linked with /timestamp:1797663223
+    'xbe_recomp.exe': '9a80869af1bbdb7bd10297839b8ee08f466f7fbcb4144d872e0bea2890e5a05a',
+    # Microsoft VC runtime 14.44.35211.0, verified via Windows catalog
+    'msvcp140.dll': '0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9',
+    'vcruntime140.dll': 'd5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066',
+    'vcruntime140_1.dll': '1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f',
+}
+
+
+def verify_compiler(bundle):
+    expected = {'compiler/' + name: digest for name, digest in COMPILER_SHA256.items()}
+    for entry in bundle.infolist():
+        if not entry.filename.lower().endswith(('.exe', '.dll')):
+            continue
+        digest = expected.pop(entry.filename, None)
+        if digest is None:
+            raise ValueError(f'Unexpected or duplicate compiler binary: {entry.filename}')
+        with bundle.open(entry) as binary:
+            if hashlib.file_digest(binary, 'sha256').hexdigest() != digest:
+                raise ValueError(f'Unverified compiler binary: {entry.filename}')
+    if expected:
+        raise ValueError(f'Missing compiler binaries: {sorted(expected)}')
+
+
+def release_pins():
+    """The digests the runtime accepts, read from the header it is compiled with."""
+    text = (ROOT / 'sdk/runtime/app/release_integrity.h').read_text(encoding='utf-8')
+    inputs = dict(re.findall(r'\{"([^"]+)", "([0-9a-f]{64})"\}', text))
+    code = re.search(r'kCodeSha256\[\] = "([0-9a-f]{64})"', text)
+    main = re.search(r'kArchiveSha256\[\] = "([0-9a-f]{64})"', text)
+    if not inputs or not code or not main:
+        raise ValueError('Cannot read the pins in release_integrity.h')
+    archives = {main[1], *re.findall(r'digest == "([0-9a-f]{64})"', text)}
+    return inputs, archives, code[1]
+
+
+def verify_inputs(bundle, inputs):
+    """Match every file with the pins the runtime checks before it runs the compiler."""
+    expected = {'compiler/' + name: digest for name, digest in inputs.items()}
+    for entry in bundle.infolist():
+        if not entry.is_dir() and hashlib.sha256(bundle.read(entry)).hexdigest() != expected.pop(entry.filename, None):
+            raise ValueError(f'{entry.filename} does not match release_integrity.h')
+    if expected:
+        raise ValueError(f'Missing compiler files: {sorted(expected)}')
+
+
+def check_compiler(path):
+    """Accept only an archive the runtime will accept; returns its digest."""
+    if not path.is_file():
+        raise FileNotFoundError(f'{path}: pass the compiler.zip from the latest Windows release')
+    inputs, archives, _ = release_pins()
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest not in archives:
+        raise ValueError(f'{path} is not an approved compiler archive ({digest})')
+    with zipfile.ZipFile(path) as bundle:
+        verify_compiler(bundle)
+        verify_inputs(bundle, inputs)
+    return digest
+
+
+def verify_current(bundle, built):
+    """The approved archive must still fit this source: same exports, configuration, headers and layouts."""
+    def lines(data):
+        return data.replace(b'\r\n', b'\n')
+
+    for name in bundle.namelist():
+        source = built / name.removeprefix('compiler/')
+        if name.endswith(('.exe', '.dll', '/')):
+            continue
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        ours, theirs = source.read_bytes(), bundle.read(name)
+        if ours != theirs and (name.endswith('.lib') or lines(ours) != lines(theirs)):
+            raise ValueError(f'{name} changed since the compiler archive was approved. '
+                             'See "Changing the compiler" in REMADE.md')
 
 
 HD_PACKS = {
@@ -57,7 +142,33 @@ def package_textures(hd_mods, output):
         print(path, hashlib.file_digest(f, 'sha256').hexdigest())
 
 
-def package(stage, output, hd_mods=None):
+def pack_compiler(stage, path):
+    """Pack the staged tools into a new archive; returns its digest."""
+    built = stage / 'compiler'
+    files = {}
+    for name in ('FIFAStreet2.lib', 'LLVM-LICENSE.txt', 'config/game.toml', *COMPILER_SHA256):
+        files[name] = built / name
+    for pattern in ('include/cpu/*.h', 'include/freestanding/*', 'xdk/*/layout.toml'):
+        files.update((p.relative_to(built).as_posix(), p) for p in built.glob(pattern) if p.is_file())
+    for source in files.values():
+        if not source.is_file() or not source.stat().st_size:
+            raise FileNotFoundError(source)
+    if files['config/game.toml'].read_bytes() != (ROOT / 'config/game.toml').read_bytes():
+        raise ValueError('Compiler configuration is stale')
+    if not {'include/cpu/x86_ops.h', 'include/cpu/x86_context.h',
+            'include/freestanding/cstdint', 'xdk/5849/layout.toml'} <= files.keys():
+        raise ValueError('Missing compiler headers or XDK layout')
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
+        for name in sorted(files):
+            bundle.writestr(zipfile.ZipInfo('compiler/' + name), files[name].read_bytes(), zipfile.ZIP_DEFLATED, 6)
+    with zipfile.ZipFile(path) as bundle:
+        verify_compiler(bundle)
+        if bundle.testzip() is not None:
+            raise ValueError('Compiler archive verification failed')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def package(stage, output, hd_mods=None, compiler=None):
     files = {}
 
     def include(name, source):
@@ -67,18 +178,11 @@ def package(stage, output, hd_mods=None):
 
     for name in ('FIFAStreet2.exe', 'LaunchVideo.dll', 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll',
                  'nvngx_dlss.dll', 'libxess.dll', 'msvcp140.dll', 'msvcp140_atomic_wait.dll',
-                 'vcruntime140.dll', 'vcruntime140_1.dll',
-                 'compiler/FIFAStreet2.lib', 'compiler/clang.exe', 'compiler/lld-link.exe',
-                 'compiler/xbe_recomp.exe', 'compiler/LLVM-LICENSE.txt', 'compiler/msvcp140.dll',
-                 'compiler/vcruntime140.dll', 'compiler/vcruntime140_1.dll', 'compiler/config/game.toml'):
+                 'vcruntime140.dll', 'vcruntime140_1.dll'):
         include(name, stage / name)
     for name in ('Decoder.dll', 'avcodec-62.dll', 'avformat-62.dll', 'avutil-60.dll', 'swscale-9.dll',
                  'COPYING.LGPLv2.1', 'ffmpeg-8.1.4.tar.xz', 'build-ffmpeg.sh'):
         include('ffmpeg/' + name, stage / 'ffmpeg' / name)
-    for pattern in ('compiler/include/cpu/*.h', 'compiler/include/freestanding/*', 'compiler/xdk/*/layout.toml'):
-        for p in (stage / 'compiler').glob(pattern.removeprefix('compiler/')):
-            if p.is_file():
-                include(p.relative_to(stage).as_posix(), p)
     for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/fs2-1.jpg', 'docs/fs2-2.jpg', 'docs/Player-guide.md', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
         include(name, ROOT / name)
     for name in ('resources/fonts/fonts.big', 'resources/fonts/widescrn.big', 'resources/fonts/startup.bgra'):
@@ -91,25 +195,24 @@ def package(stage, output, hd_mods=None):
     for name in ('NVIDIA-DLSS.txt', 'AMD-FidelityFX.md', 'Intel-XeSS.txt', 'XboxXBERecomp.txt',
                  'Zydis.txt', 'Zycore.txt'):
         include('licenses/' + name, licenses / name)
-    if files['compiler/config/game.toml'].read_bytes() != (ROOT / 'config/game.toml').read_bytes():
-        raise ValueError('Compiler configuration is stale')
-    if b'Remade: compiling 96 MiB' not in files['compiler/xbe_recomp.exe'].read_bytes():
-        raise ValueError('Rebuild the Remade compiler')
-    if not {'compiler/include/cpu/x86_ops.h', 'compiler/include/cpu/x86_context.h',
-            'compiler/include/freestanding/cstdint', 'compiler/xdk/5849/layout.toml'} <= files.keys():
-        raise ValueError('Missing compiler headers or XDK layout')
     output.mkdir(parents=True, exist_ok=True)
     # Ship the compiler once. Windows extracts this archive only on a rebuild.
     tools = output / 'compiler.zip'
-    with zipfile.ZipFile(tools, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
-        for name in sorted(list(files)):
-            if name.startswith('compiler/'):
-                bundle.write(files.pop(name), name)
-    with zipfile.ZipFile(tools) as bundle:
-        if bundle.testzip() is not None:
-            raise ValueError('Compiler archive verification failed')
+    if compiler is None:
+        pack_compiler(stage, tools)
+    else:
+        check_compiler(compiler)
+        with zipfile.ZipFile(compiler) as bundle:
+            verify_current(bundle, stage / 'compiler')
+        if compiler.resolve() != tools.resolve():
+            shutil.copyfile(compiler, tools)
+    archive_hash = hashlib.sha256(tools.read_bytes()).hexdigest()
+    # A developer runtime (FS2_CUSTOM_TOOLCHAIN) carries neither pin.
+    runtime = files['FIFAStreet2.exe'].read_bytes()
+    if archive_hash.encode() not in runtime or release_pins()[2].encode() not in runtime:
+        raise ValueError(f'The Windows executable does not pin this compiler archive ({archive_hash})')
     digest = output / 'compiler.sha256'
-    digest.write_text(hashlib.sha256(tools.read_bytes()).hexdigest() + '\n', encoding='ascii')
+    digest.write_text(archive_hash + '\n', encoding='ascii')
     include('compiler.sha256', digest)
     include('compiler.zip', tools)
     path = output / NAME
@@ -134,7 +237,20 @@ def package(stage, output, hd_mods=None):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('stage', type=Path)
+    parser.add_argument('stage', type=Path, nargs='?')
     parser.add_argument('--hd-mods', type=Path, help='Also create the separate texture and video ZIP from this mods folder')
+    parser.add_argument('--compiler', type=Path, help='Ship this approved compiler.zip instead of packing the staged tools')
+    parser.add_argument('--check-compiler', type=Path, metavar='ZIP', help='Only check that a compiler.zip is approved')
+    parser.add_argument('--pack-compiler', type=Path, metavar='ZIP', help='Only pack the staged tools, to review and approve them')
     args = parser.parse_args()
-    package(args.stage.resolve(), ROOT / 'build', args.hd_mods)
+    if not args.check_compiler and not args.stage:
+        parser.error('a staging folder is required')
+    try:
+        if args.check_compiler:
+            print('Approved compiler archive', check_compiler(args.check_compiler))
+        elif args.pack_compiler:
+            print(args.pack_compiler, pack_compiler(args.stage.resolve(), args.pack_compiler))
+        else:
+            package(args.stage.resolve(), ROOT / 'build', args.hd_mods, args.compiler)
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        raise SystemExit(f'Release stopped: {error}')

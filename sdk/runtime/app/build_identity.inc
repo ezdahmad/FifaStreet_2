@@ -3,12 +3,17 @@
 fs::path IdentityFile(const Image& image) { return CacheDir() / (image.exe + L".build-id"); }
 
 std::string FileIdentity(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in || in.tellg() <= 0) return {};
-    std::vector<uint8_t> bytes(static_cast<size_t>(in.tellg()));
-    in.seekg(0);
-    if (!in.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) return {};
-    return Sha1(bytes);
+    std::error_code ec;
+    if (!fs::file_size(path, ec) || ec) return {};
+    return remade::Sha256(path);
+}
+
+bool ApprovedCode(const std::string& digest) {
+#ifdef FS2_CUSTOM_TOOLCHAIN
+    return !digest.empty();
+#else
+    return digest == remade::kCodeSha256;
+#endif
 }
 
 bool StampFor(const Image& image, const std::vector<uint8_t>& xbe, std::string& stamp) {
@@ -20,7 +25,7 @@ bool StampFor(const Image& image, const std::vector<uint8_t>& xbe, std::string& 
 
 bool SaveIdentity(const Target& target, const fs::path& source) {
     auto dll = FileIdentity(source);
-    if (dll.empty()) return false;
+    if (!ApprovedCode(dll)) return false;
     auto path = IdentityFile(*target.image);
     auto tmp = path;
     tmp += L".tmp";
@@ -36,7 +41,7 @@ bool Current(const Target& target) {
     if (in) {
         std::string line;
         auto dll = FileIdentity(CodeDll(image));
-        return !dll.empty() && std::getline(in, line) && line == target.stamp + " " + dll;
+        return ApprovedCode(dll) && std::getline(in, line) && line == target.stamp + " " + dll;
     }
     return false;
 }

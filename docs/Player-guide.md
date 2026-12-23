@@ -81,4 +81,5 @@ Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decod
 - **logs/fifast2.log** records frame timing and warns when physical memory runs low.
 - **CrashDumps** contains local reports and dumps. Review them before sharing.
 - Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler.zip** and **compiler.sha256** in the game folder for offline repairs.
+- The first launch after this update rebuilds the game DLL once. The launcher verifies the compiler before using it and checks the generated DLL before loading it. If verification fails, extract the Windows ZIP into a clean folder and select your USA Xbox image again. Keep your original folder until you have transferred your saves.
 

@@ -22,7 +22,7 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
-#include "app/file_hash.h"
+#include "app/release_integrity.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "hook_exports.h"
@@ -50,7 +50,7 @@ struct Image {
 constexpr wchar_t kClangFlags[] =
     L"-target x86_64-pc-windows-msvc -fms-compatibility-version=19.40 -std=c++20 -O2 -march=x86-64-v2 "
     L"-fno-strict-aliasing -DNDEBUG -DX86_GAME_CODE -nostdinc -nostdinc++ -w";
-constexpr wchar_t kLinkFlags[] = L"/dll /noentry /nodefaultlib /machine:x64 /opt:noicf";
+constexpr wchar_t kLinkFlags[] = L"/timestamp:0 /dll /noentry /nodefaultlib /machine:x64 /opt:noicf";
 constexpr uint64_t kJobMemory = 512ull << 20;  // a compiler's peak on the biggest file is about half of this
 constexpr uint64_t kDiskNeeded = 1ull << 30;    // both images' sources, objects and DLLs, with room to spare
 
@@ -107,7 +107,7 @@ std::vector<Image> Images() {
     std::vector<Image> images;
     for (auto& [xbe, exe] : kGame.images) {
         std::string name = exe;
-        images.push_back({std::wstring(name.begin(), name.end()), xbe, ConfigFor(xbe)});
+        images.push_back({std::wstring(name.begin(), name.end()), xbe, {}});
     }
     return images;
 }
@@ -395,6 +395,8 @@ bool Link(const Target& target, Processes& run) {
         std::wstring hint = L" If the game is already running, close it, then start it again.";
         return RecordFailure(L"Linking " + dll + L" failed." + hint);
     }
+    if (!ApprovedCode(FileIdentity(staged)))
+        return RecordFailure(L"Generated game code failed verification. Restore the Windows package and try again.");
     if (!InstallLinked(target, staged)) return RecordFailure(L"Could not install the rebuilt DLL. Close other game windows and check folder permissions.");
     return true;
 }
@@ -406,11 +408,17 @@ std::wstring Blocker(const std::vector<Target>& targets);
 bool RestoreCompiler(Processes& run) {
     auto archive = ExeDir() / "compiler.zip";
     auto checksum = ExeDir() / "compiler.sha256";
-    if (!fs::exists(archive) && !fs::exists(checksum)) return true; // developer build
+    if (!fs::exists(archive) && !fs::exists(checksum)) return true; // verify loose tools in Build
+    remade::VerifiedFiles locked;
+    if (!locked.Hold(archive)) return RecordFailure(L"Cannot open compiler.zip. Restore the Windows package.");
     std::string expected;
     std::ifstream(checksum) >> expected;
     if (expected.size() != 64 || remade::Sha256(archive) != expected)
         return RecordFailure(L"Compiler recovery files are incomplete. Restore compiler.zip and compiler.sha256 from this release.");
+#ifndef FS2_CUSTOM_TOOLCHAIN
+    if (!remade::ApprovedArchive(expected))
+        return RecordFailure(L"Unrecognized compiler archive. Restore compiler.zip from this release.");
+#endif
     wchar_t system[MAX_PATH];
     auto size = GetSystemDirectoryW(system, MAX_PATH);
     if (!size || size >= MAX_PATH) return RecordFailure(L"Cannot locate the Windows tools.");
@@ -445,8 +453,15 @@ bool RestoreCompiler(Processes& run) {
 }
 
 bool Build(std::vector<Target>& targets) {
+    remade::VerifiedFiles locked;
     Processes run;
+    if (!remade::VerifiedFiles::SafeTree(CompilerDir()))
+        return RecordFailure(L"Cannot verify the compiler folder. Extract the Windows release into a clean folder.");
     if (!RestoreCompiler(run)) return false;
+#ifndef FS2_CUSTOM_TOOLCHAIN
+    if (!locked.Compiler(CompilerDir()))
+        return RecordFailure(L"Compiler verification failed. Extract the Windows release into a clean folder.");
+#endif
     for (Target& target : targets) target.image->config = ConfigFor(target.image->xbe);
     if (auto reason = Blocker(targets); !reason.empty()) return RecordFailure(reason);
     if (!Translate(targets, run)) return false;
@@ -806,6 +821,10 @@ bool PrepareGameCode(const GameFiles& game, bool prepareOnly) {
         if (!prepareOnly) ShowFailure();
         return false;
     }
+    struct Unlock {
+        HANDLE mutex;
+        ~Unlock() { ReleaseMutex(mutex); CloseHandle(mutex); }
+    } unlock{lock};
     std::vector<Image> images = Images();
     std::vector<Target> stale;
     bool ready = StaleTargets(game, images, stale);
@@ -822,16 +841,18 @@ bool PrepareGameCode(const GameFiles& game, bool prepareOnly) {
             }
         } else built = BuildWithWindow(stale);
     }
-    ReleaseMutex(lock);
-    CloseHandle(lock);
     if (prepareOnly) {
         if (built) std::puts(stale.empty() ? "progress 1 Already built" : "progress 1 Ready");
         return built;
     }
     if (!ready) ShowFailure();
     if (!built) return false;
-    for (const Image& image : images)
-        if (image.xbe == IMAGE_XBE && dispatch::Load(CodeDll(image))) return true;
+    for (const Image& image : images) {
+        if (image.xbe != IMAGE_XBE) continue;
+        auto dll = CodeDll(image);
+        remade::VerifiedFiles locked;
+        if (locked.Hold(dll) && ApprovedCode(FileIdentity(dll)) && dispatch::Load(dll)) return true;
+    }
     MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,
                 MB_ICONERROR);
     return false;

@@ -1,23 +1,24 @@
 @echo off
+setlocal
 set "GAME_EXE=FIFAStreet2"
+rem The approved compiler.zip ships unchanged: the runtime only accepts the archives and tools pinned in
+rem sdk\runtime\app\release_integrity.h. Pass its path, or leave it in build\compiler.zip.
+set "TOOLS=%~f1"
 cd /d "%~dp0"
-set "OUT=out\build\release"
+if not defined TOOLS set "TOOLS=%CD%\build\compiler.zip"
+py -3 scripts\remade.py --check-compiler "%TOOLS%" || exit /b 1
+set "OUT=out\build\package"
 rem the Visual C++ runtime beside the executable, so a fresh Windows install needs nothing more
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do set "VSDIR=%%i"
 for /d %%v in ("%VSDIR%\VC\Redist\MSVC\1*") do for /d %%c in ("%%v\x64\Microsoft.VC*.CRT") do set "VCRUNTIME=%%c"
 if not exist "%VCRUNTIME%\vcruntime140.dll" (echo Visual C++ runtime not found: install Visual Studio with the C++ workload & exit /b 1)
-if not exist "%OUT%\%GAME_EXE%.exe" call build.bat || exit /b 1
-if not exist "%OUT%\LaunchVideo.dll" call build.bat || exit /b 1
+rem always built, so a release never picks up an old or a developer runtime
+call "%~dp0build.bat" runtime || exit /b 1
 rem the configure step writes where the SDK is
-if not exist "%OUT%\sdk_dir.txt" cmake --preset release >nul || exit /b 1
 if not exist "%OUT%\sdk_dir.txt" echo %OUT%\sdk_dir.txt was not written, update the SDK. && exit /b 1
-set /p SDK=<out\build\release\sdk_dir.txt
+set /p SDK=<"%OUT%\sdk_dir.txt"
 del /q "%GAME_EXE%.zip" "%GAME_EXE%-linux-x64.zip" 2>nul
-rem only the runtime DLLs the executables import; xbe_recomp.exe needs its own copy, Windows only looks beside the
-rem exe it starts
-del /q "%OUT%\compiler\*.dll" 2>nul
-for %%f in (msvcp140 vcruntime140 vcruntime140_1) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
 rem the package, gathered in one folder: the exe, the compiler folder without its work folder (no game code goes in
 rem the zip, the first start builds it), an empty assets folder for the game, the upscalers and every licence
 set "P=%OUT%\pacote"
@@ -43,7 +44,10 @@ copy /y third_party\ffx\readme.md "%P%\licenses\AMD-FidelityFX.md" >nul
 copy /y sdk\LICENSE "%P%\licenses\XboxXBERecomp.txt" >nul || exit /b 1
 copy /y "%OUT%\_deps\zydis-src\LICENSE" "%P%\licenses\Zydis.txt" >nul || exit /b 1
 copy /y "%OUT%\_deps\zydis-src\dependencies\zycore\LICENSE" "%P%\licenses\Zycore.txt" >nul || exit /b 1
-py -3 scripts\remade.py "%P%" || exit /b 1
+py -3 scripts\remade.py "%P%" --compiler "%TOOLS%" || exit /b 1
+rem the tools built here only served to check the archive is current: ship the approved ones
+rd /s /q "%P%\compiler"
+"%SystemRoot%\System32\tar.exe" -xf "%TOOLS%" -C "%P%" || exit /b 1
 copy /y scripts\release\INSTALL.txt "%P%\" >nul || exit /b 1
 echo Put your own USA Xbox disc image here.> "%P%\assets\README.txt"
 > "%P%\settings.toml" echo fps_cap = 60

@@ -7,15 +7,28 @@ Players only need the [standalone release](https://github.com/ezdahmad/FifaStree
 1. Install Visual Studio C++ Build Tools with Clang, CMake and Ninja, plus Git and Python 3.11 or newer.
 2. From the checkout, run the SDK download script below and place your own USA Xbox executable at **assets/default.xbe**.
 3. [Build the required FFmpeg SDK](video/README.md) in Linux or WSL and place it in **build/ffmpeg**.
-4. Run **build.bat** and **release.bat** from the repository root.
+4. Run **build.bat** from the repository root to build and play.
+5. To package a release, extract **compiler.zip** from the [latest Windows release](https://github.com/ezdahmad/FifaStreet_2/releases/latest) and pass it to **release.bat**. Without a path it uses **build/compiler.zip**.
 
 ~~~powershell
 powershell -ExecutionPolicy Bypass -File scripts\download-sdks.ps1
 .\build.bat
-.\release.bat
+.\release.bat path\to\compiler.zip
 ~~~
 
 The developer build has a local game DLL. The Windows release omits that DLL, compiler work files, Xbox data, saves and mods. It includes the runtime, compiler tools, import library, dependencies and licenses.
+
+**build.bat** turns on `FS2_CUSTOM_TOOLCHAIN`, so its runtime accepts the tools and game code built on your PC. Do not distribute that build. **release.bat** builds a second runtime in **out/build/package** with the option off. That runtime accepts only the files pinned in `sdk/runtime/app/release_integrity.h`, so the approved archive ships unchanged.
+
+## Changing the compiler
+
+**release.bat** stops if the exports, `config/game.toml`, compiler headers or XDK layouts no longer match the approved archive. It cannot detect changes to `sdk/tools/recomp`. Approve a new archive after changing any of these.
+
+1. Stage a **compiler** folder with the reviewed tools, import library and Visual C++ runtime DLLs. Update `COMPILER_SHA256` in `scripts/remade.py` if a tool changed.
+2. Run `py scripts/remade.py STAGE --pack-compiler build/compiler.zip`. It prints the archive's SHA-256. Keep this file, since packing again with another Python version can change the hash.
+3. Update `kCompilerInputs` and `kArchiveSha256` in `release_integrity.h`, and remove older archives from `ApprovedArchive` if their contents differ.
+4. If the generated DLL changes, reproduce it from the USA image in two clean folders before updating `kCodeSha256`.
+5. Run **release.bat** with the new archive.
 
 ## First launch
 

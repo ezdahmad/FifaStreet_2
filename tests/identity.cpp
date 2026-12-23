@@ -17,6 +17,8 @@ fs::path CodeDll(const Image& i) { return CacheDir() / (i.exe + L".dll"); }
 // A deterministic stand-in isolates the cache logic from the digest library.
 std::string Sha1(const std::vector<uint8_t>& b) { return std::string(b.begin(), b.end()); }
 #define LOGE(...) std::printf(__VA_ARGS__)
+#define FS2_CUSTOM_TOOLCHAIN
+#include "app/release_integrity.h"
 #include "app/build_identity.inc"
 #define CHECK(x) do { if (!(x)) { std::printf("failed line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 int main() {
@@ -34,11 +36,22 @@ int main() {
     auto staged = ExeDir() / "fixture.pending";
     CHECK(!InstallLinked(target, staged) && Current(target));
     std::ofstream(staged) << "new";
+    auto original = FileIdentity(dll);
+    auto replacement = FileIdentity(staged);
+    CHECK(original.size() == 64 && original != replacement);
+    CHECK(remade::ApprovedArchive(remade::kArchiveSha256));
+    CHECK(!remade::ApprovedArchive(original));
+    {
+        remade::VerifiedFiles verified;
+        CHECK(verified.Hold(dll));
+        CHECK(!std::ofstream(dll, std::ios::binary));
+        CHECK(!DeleteFileW(dll.c_str()));
+    }
     HANDLE lock = CreateFileW(dll.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(lock != INVALID_HANDLE_VALUE && !InstallLinked(target, staged));
     CloseHandle(lock);
-    CHECK(Current(target) && FileIdentity(dll) == "bbb");
-    CHECK(InstallLinked(target, staged) && Current(target) && FileIdentity(dll) == "new");
+    CHECK(Current(target) && FileIdentity(dll) == original);
+    CHECK(InstallLinked(target, staged) && Current(target) && FileIdentity(dll) == replacement);
     std::ofstream(dll) << "bbb";
     CHECK(SaveIdentity(target, dll));
     fs::last_write_time(exe, fs::last_write_time(dll) + std::chrono::seconds(10));

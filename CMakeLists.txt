@@ -38,6 +38,11 @@ endif()
 # target name = GAME_EXE in build.bat, xbe = GAME_XBE
 add_xbe_image(FIFAStreet2 default.xbe game.toml ${GAME_PARTITIONS} game)
 
+option(FS2_CUSTOM_TOOLCHAIN "Developer builds only: allow locally built tools and game code without release pins" OFF)
+if(FS2_CUSTOM_TOOLCHAIN)
+    target_compile_definitions(FIFAStreet2 PRIVATE FS2_CUSTOM_TOOLCHAIN)
+endif()
+
 add_subdirectory(video)
 add_dependencies(FIFAStreet2 LaunchVideo)
 
