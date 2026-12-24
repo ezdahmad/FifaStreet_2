@@ -37,7 +37,7 @@ class CompilerBundleTests(unittest.TestCase):
     def test_release_pins(self):
         inputs, archives, code = remade.release_pins()
         self.assertEqual({k: v for k, v in inputs.items() if k in remade.COMPILER_SHA256}, remade.COMPILER_SHA256)
-        self.assertEqual(len(archives), 3)
+        self.assertEqual(len(archives), 1)
         self.assertEqual(len(code), 64)
 
     def test_approved_archive(self):

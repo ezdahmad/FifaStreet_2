@@ -1,0 +1,31 @@
+#include <winver.h>
+
+1 VERSIONINFO
+FILEVERSION 1,1,0,0
+PRODUCTVERSION 1,1,0,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "FIFA Street 2 Remade (open source)"
+            VALUE "FileDescription", "Xbox executable to C++ translator"
+            VALUE "FileVersion", "1.1.0"
+            VALUE "InternalName", "xbe_recomp"
+            VALUE "LegalCopyright", "MIT License. See licenses/XboxXBERecomp.txt"
+            VALUE "OriginalFilename", "xbe_recomp.exe"
+            VALUE "ProductName", "FIFA Street 2 Remade"
+            VALUE "ProductVersion", "1.1.0"
+            VALUE "Comments", "https://github.com/ezdahmad/FifaStreet_2"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

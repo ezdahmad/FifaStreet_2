@@ -52,6 +52,10 @@ add_custom_target(compiler_files ALL
 
 # x86 to C++ recompiler
 file(GLOB XBE_RECOMP_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/tools/recomp/*.cpp)
+if(WIN32)
+    # name, version and rights of the released tool
+    list(APPEND XBE_RECOMP_SOURCES ${XBE_SDK_DIR}/tools/recomp/xbe_recomp.rc ${XBE_SDK_DIR}/tools/recomp/xbe_recomp.manifest)
+endif()
 add_executable(xbe_recomp ${XBE_RECOMP_SOURCES})
 set_target_properties(xbe_recomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${XBE_COMPILER_DIR})
 target_include_directories(xbe_recomp PRIVATE ${XBE_SDK_DIR}/runtime ${XBE_SDK_DIR}/tools/recomp)

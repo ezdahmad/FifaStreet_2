@@ -22,8 +22,8 @@ COMPILER_SHA256 = {
     # LLVM-20.1.8-win64.exe from llvmorg-20.1.8
     'clang.exe': '57e32b1ea2456f12f97bf802453171bbff12d56b2c486b4eca0c75343c0cda2c',
     'lld-link.exe': '6590ac0122cd5e11fcd05cc9cd5b7ad01cb89961487b9b81c4330fb59abcb5d9',
-    # sdk/tools/recomp at 80ce48b, linked with /timestamp:1797663223
-    'xbe_recomp.exe': '9a80869af1bbdb7bd10297839b8ee08f466f7fbcb4144d872e0bea2890e5a05a',
+    # sdk/tools/recomp 1.1.0, linked with /timestamp:1798093034
+    'xbe_recomp.exe': '0bf852e4d0c8f24279afd427bfbb91182fb85689a024704463802194b3b83b0f',
     # Microsoft VC runtime 14.44.35211.0, verified via Windows catalog
     'msvcp140.dll': '0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9',
     'vcruntime140.dll': 'd5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066',

@@ -6,7 +6,7 @@
 namespace remade {
 // Only update these pins after reviewing the inputs and reproducing the USA build.
 inline constexpr char kCodeSha256[] = "5278235066227ad3bbb2e587db835243e1e0c438407bd3b5ab578956360f347c";
-inline constexpr char kArchiveSha256[] = "d11bab82c2f317a7736d47a86213481a13fea7844112860fbbfc3866198acce7";
+inline constexpr char kArchiveSha256[] = "25d0a65f04bec5747cf2028fafea7c97d41d3bab17c75f2c35499eed4dd0d947";
 struct CompilerInput { const char* path; const char* digest; };
 inline constexpr CompilerInput kCompilerInputs[] = {
     {"FIFAStreet2.lib", "2117d52381971a52104bf3ab4ed438b831ba3eaecc3c2f9532c1119f3da90e8f"},
@@ -24,15 +24,13 @@ inline constexpr CompilerInput kCompilerInputs[] = {
     {"msvcp140.dll", "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9"},
     {"vcruntime140.dll", "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066"},
     {"vcruntime140_1.dll", "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f"},
-    {"xbe_recomp.exe", "9a80869af1bbdb7bd10297839b8ee08f466f7fbcb4144d872e0bea2890e5a05a"},
+    {"xbe_recomp.exe", "0bf852e4d0c8f24279afd427bfbb91182fb85689a024704463802194b3b83b0f"},
     {"xdk/4831/layout.toml", "a3d64378acf1e3110ac34908491cee96f7e1bf66283eaa17f1a66a2a30453163"},
     {"xdk/5849/layout.toml", "6458ab974300d0c77fe29f9084650588b3e45d334d9e1bca8e563534cf5fb4b0"},
 };
 
 inline bool ApprovedArchive(std::string_view digest) {
-    return digest == kArchiveSha256 ||
-           digest == "1d6c574c54811ed906cc11df27c39db20b380d32210f3cf5838f38e80c1389da" || // 2.3.1
-           digest == "6b5c23e65245a0e223b0a3be1566c94b335c5bf655c22fad1544799b94d71b63";   // 2.3.0
+    return digest == kArchiveSha256;
 }
 
 // Keep the verified files open without write or delete sharing until the
