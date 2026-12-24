@@ -179,7 +179,8 @@ public:
         if (combiners_.try_emplace(CombinersHash(c), c).second) Unpark();
     }
 
-    // Shader source to bytecode, null when it does not compile. `built` when it was compiled or waited for just now.
+    // Shader source to bytecode any thread may keep, null when it does not compile. `built` when it was compiled or
+    // waited for just now.
     ComPtr<ID3DBlob> Blob(const std::string& src, const char* entry, const char* profile, uint64_t& hash, bool* built = nullptr) {
         // one source can hold several entry points
         hash = Hash(src.data(), src.size(), Hash(entry, std::strlen(entry), Hash(profile, std::strlen(profile))));
@@ -196,7 +197,7 @@ public:
             std::memcpy(b.data(), &hash, 8);
             std::memcpy(b.data() + 8, code->GetBufferPointer(), code->GetBufferSize());
             Save(kBytecodeRecord, b.data(), b.size());
-            return code;
+            return ShaderCode::Copy(code->GetBufferPointer(), code->GetBufferSize());
         });
     }
 
@@ -297,8 +298,7 @@ private:
             uint64_t hash;
             std::memcpy(&hash, p, 8);
             Slot<ID3DBlob> s;
-            if (FAILED(D3DCreateBlob(n - 8, &s.value))) return;
-            std::memcpy(s.value->GetBufferPointer(), p + 8, n - 8);
+            s.value = ShaderCode::Copy(p + 8, n - 8);
             s.done = true;
             blobs_.insert_or_assign(hash, std::move(s));
         }

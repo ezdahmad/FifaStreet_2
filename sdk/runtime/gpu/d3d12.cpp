@@ -39,6 +39,7 @@
 #include "gpu/record_file.h"
 #include "gpu/upscale.h"
 #include "gpu/ext.h"
+#include "gpu/shader_code.h"
 #include "gpu/shaders.h"
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
