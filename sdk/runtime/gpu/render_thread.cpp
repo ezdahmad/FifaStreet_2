@@ -573,6 +573,8 @@ private:
                 return stride == 6 && s.vsc[3] == affineW;
             case 0x1f7a36aeba272405ull:  // shared sprite program
                 return stride == 24 && s.vsc[99] == affineW;
+            case 0x1309262ae1997b15ull:  // raindrops on the lens (Amsterdam): a new drop would take another one's place
+                return stride == 12 && s.vsc[3] == affineW;
             default:
                 return false;
         }
