@@ -11,7 +11,7 @@ except ImportError:  # run as a script
     import pipelines
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '2.3.4'
+VERSION = '2.3.5'
 TEXTURE_VERSION = '2.2.0'
 NAME = f'FifaStreet2-Remade-{VERSION}-win64.zip'
 

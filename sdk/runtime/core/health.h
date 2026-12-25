@@ -18,7 +18,7 @@ inline bool Pool(uint32_t available, uint32_t peak, uint32_t largest) {
 }
 
 inline void Summary(FILE* out, uint32_t code, const void* address, uint32_t thread, bool aborted) {
-    std::fprintf(out, "FIFA Street 2 Remade 2.3.4\n%s 0x%08X at %p, thread %u\n"
+    std::fprintf(out, "FIFA Street 2 Remade 2.3.5\n%s 0x%08X at %p, thread %u\n"
         "Physical pool KiB (last sample): free %u, largest %u, peak used %u, low memory %u\n"
         "File overrides %u\nGame frames %u, interpolated %u, late %u, max gap %u us, max pacing overshoot %u us\n"
         "See the matching dump and the session log in logs. No report is uploaded.\n",
