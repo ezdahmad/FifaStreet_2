@@ -82,13 +82,20 @@ namespace dispatch {
 // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {
     HMODULE m = LoadLibraryW(dll.c_str());
-    if (!m) return false;
+    if (!m) {
+        DWORD error = GetLastError();  // before the log, which may change it
+        LOGE("Game code: loading %ls failed, Windows error %lu", dll.c_str(), error);
+        return false;
+    }
     g_mappings = reinterpret_cast<const X86FuncMapping*>(GetProcAddress(m, "X86FuncMappings"));
     g_continuations = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "X86Continuations"));
     auto* lo = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "X86CodeBase"));
     auto* hi = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "X86CodeEnd"));
     auto* entry = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "X86EntryPoint"));
-    if (!g_mappings || !g_continuations || !lo || !hi || !entry) return false;
+    if (!g_mappings || !g_continuations || !lo || !hi || !entry) {
+        LOGE("Game code: %ls loaded without its tables", dll.c_str());
+        return false;
+    }
     g_lo = *lo;
     g_hi = *hi;
     g_entry = *entry;

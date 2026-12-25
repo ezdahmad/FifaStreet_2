@@ -60,6 +60,7 @@ constexpr uint64_t kUploadSize = 64ull << 20;
 // a draw starting with less than this left in the frame's ring waits for the GPU and starts the ring over
 constexpr uint64_t kUploadReserve = 8ull << 20;
 constexpr uint32_t kSrvCount = 3 * 32768;
+constexpr uint32_t kTableViews = 4;  // texture views in the root signature's table
 constexpr uint64_t kShowUpload = 16ull << 20;  // for one picture's blit, filters and movie, apart from the game's
 constexpr uint32_t kShowSrvs = 256;
 constexpr uint32_t kSamplerCount = 2048;
@@ -703,7 +704,7 @@ private:
 
     Alloc Upload(uint64_t size, uint64_t align = 256);
     Frame& CurrentFrame() { return frames_[frame_ % kFrames]; }
-    uint32_t AllocSrvSlots(uint32_t n);
+    uint32_t AllocViewTable(uint32_t used);
     void RewindViews();
     D3D12_CPU_DESCRIPTOR_HANDLE Cpu(ID3D12DescriptorHeap* h, uint32_t i, uint32_t inc) {
         auto c = h->GetCPUDescriptorHandleForHeapStart();
@@ -1083,8 +1084,8 @@ private:
     uint64_t upload_size_ = kUploadSize;
     uint32_t srv_base_ = 0, srv_per_ = kSrvCount / kFrames;
     ComPtr<ID3D12QueryHeap> stamp_heap_;
-    ComPtr<ID3D12Resource> stamp_rb_;
-    const uint64_t* stamps_ = nullptr;
+    ComPtr<ID3D12Resource> stamp_rb_[2];  // drawing, present: two queues may not write to one buffer at a time
+    const uint64_t* stamps_[2] = {};
     uint64_t stamp_hz_ = 0;
     uint32_t renders_ = 1;
     struct Timed {
@@ -1197,7 +1198,12 @@ bool D3D12Backend::CreateDevice() {
     ComPtr<IDXGIFactory6> f6;
     ComPtr<IDXGIAdapter1> adapter;
     if (SUCCEEDED(factory_.As(&f6))) {
-        f6->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter));
+        UINT nth = 0;
+#ifdef FS2_STABILITY_TESTS
+        // The n-th card by performance: 1 is a hybrid laptop's integrated one.
+        if (const char* v = std::getenv("FS2_TEST_ADAPTER")) nth = UINT(std::atoi(v));
+#endif
+        f6->EnumAdapterByGpuPreference(nth, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter));
     }
 #ifdef FS2_STABILITY_TESTS
     static const bool none = std::getenv("FS2_TEST_NO_DEVICE") != nullptr;
@@ -1224,6 +1230,9 @@ bool D3D12Backend::CreateDevice() {
     warmedMovie_ = kernel::startupMovie ? kernel::startupMovie : kernel::introMovie;
     if (warmedMovie_) movieStream_ = std::make_unique<MovieStream>(*warmedMovie_);
     LOGR("D3D12 adapter: %ls", adapter ? ad.Description : L"default");
+    D3D12_FEATURE_DATA_D3D12_OPTIONS opt{};
+    dev_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &opt, sizeof(opt));
+    LOGR("D3D12 tiers: resource binding %d, resource heap %d", int(opt.ResourceBindingTier), int(opt.ResourceHeapTier));
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     if (!GraphicsOk(dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_)), "CreateCommandQueue")) return false;
@@ -1296,7 +1305,7 @@ bool D3D12Backend::CreateHeaps() {
 bool D3D12Backend::CreateRootSignature() {
     D3D12_DESCRIPTOR_RANGE ranges[2] = {};
     ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    ranges[0].NumDescriptors = 4;
+    ranges[0].NumDescriptors = kTableViews;
     ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
     ranges[1].NumDescriptors = 4;
     D3D12_ROOT_PARAMETER params[5] = {};
@@ -1350,14 +1359,15 @@ bool D3D12Backend::CreateFrames() {
     D3D12_QUERY_HEAP_DESC sd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kFrames * 4, 0};
     D3D12_HEAP_PROPERTIES rp{D3D12_HEAP_TYPE_READBACK};
     D3D12_RESOURCE_DESC rd = BufferDesc(kFrames * 4 * sizeof(uint64_t));
-    void* stamps = nullptr;
-    if (SUCCEEDED(queue_->GetTimestampFrequency(&stamp_hz_)) &&
-        SUCCEEDED(dev_->CreateCommittedResource(&rp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                IID_PPV_ARGS(&stamp_rb_))) &&
-        SUCCEEDED(stamp_rb_->Map(0, nullptr, &stamps)) &&
-        SUCCEEDED(dev_->CreateQueryHeap(&sd, IID_PPV_ARGS(&stamp_heap_))))
-        stamps_ = static_cast<const uint64_t*>(stamps);
-    else stamp_heap_.Reset();
+    bool timed = SUCCEEDED(queue_->GetTimestampFrequency(&stamp_hz_));
+    for (int i = 0; i < 2 && timed; i++) {
+        void* stamps = nullptr;
+        timed = SUCCEEDED(dev_->CreateCommittedResource(&rp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                        nullptr, IID_PPV_ARGS(&stamp_rb_[i]))) &&
+                SUCCEEDED(stamp_rb_[i]->Map(0, nullptr, &stamps));
+        stamps_[i] = static_cast<const uint64_t*>(stamps);
+    }
+    if (!timed || FAILED(dev_->CreateQueryHeap(&sd, IID_PPV_ARGS(&stamp_heap_)))) stamp_heap_.Reset();
     event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!event_) {
         LOGE("d3d12: fence event creation failed (%lu)", GetLastError());
@@ -1488,16 +1498,26 @@ void D3D12Backend::RewindViews() {
     view_sets_.clear();
 }
 
-uint32_t D3D12Backend::AllocSrvSlots(uint32_t n) {
+// Slots for a whole table of the root signature. The caller fills the first `used` views and the rest are null here.
+// Resource binding tier 1 (Intel Haswell, HD 4600) needs every view of a bound table filled, read or not. A slot left
+// alone holds whatever was there before, and the GPU may hang on it (upstream report 1673).
+uint32_t D3D12Backend::AllocViewTable(uint32_t used) {
     Frame& f = CurrentFrame();
     const uint32_t per = srv_per_;
-    if (f.srv + n > per) {
+    if (f.srv + kTableViews > per) {
         LOG_FIRST(4, "d3d12: descriptor ring wrapped within a frame");
         RewindViews();
     }
-    uint32_t i = srv_base_ + uint32_t(frame_ % kFrames) * per + f.srv;
-    f.srv += n;
-    return i;
+    uint32_t slot = srv_base_ + uint32_t(frame_ % kFrames) * per + f.srv;
+    f.srv += kTableViews;
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format = kBgra;
+    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2D.MipLevels = 1;
+    for (uint32_t i = used; i < kTableViews; i++)
+        dev_->CreateShaderResourceView(nullptr, &sv, Cpu(srv_heap_.Get(), slot + i, srv_inc_));
+    return slot;
 }
 
 void D3D12Backend::Transition(ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES want) {
@@ -1772,7 +1792,7 @@ void D3D12Backend::DrawDepthCopy(Target& src, Target& dst, ID3D12PipelineState* 
     D3D12_CPU_DESCRIPTOR_HANDLE dh = Cpu(dsv_heap_.Get(), dst.view, dsv_inc_);
     cl_->OMSetRenderTargets(0, nullptr, FALSE, &dh);
     SetFullViewport(dst.w, dst.h);
-    uint32_t slot = AllocSrvSlots(1);
+    uint32_t slot = AllocViewTable(1);
     D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
     sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
     sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -1919,7 +1939,7 @@ void D3D12Backend::DrawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_AD
 }
 
 void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect[4], const BlitOptions& o) {
-    uint32_t slot = AllocSrvSlots(2);
+    uint32_t slot = AllocViewTable(2);
     D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
     sv.Format = fmt;
     sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -2023,7 +2043,7 @@ void D3D12Backend::Pass(const char* hlsl, const char* entry, DXGI_FORMAT rtv, D3
                         const float p[8], float blend) {
     ID3D12PipelineState* pso = EnsurePassPipeline(hlsl, entry, rtv, blend);
     if (!pso) return;
-    uint32_t slot = AllocSrvSlots(4);
+    uint32_t slot = AllocViewTable(4);
     for (int i = 0; i < 4; i++) {
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
         sv.Format = i < 3 && src[i] ? fmt[i] : kBgra;
@@ -2981,7 +3001,7 @@ uint32_t D3D12Backend::EnsureViewSet(const DrawTextures& stages) {
     std::memcpy(set.res, stages.res, sizeof(set.res));
     std::memcpy(set.sv, stages.sv, sizeof(set.sv));
     if (auto it = view_sets_.find(set); it != view_sets_.end()) return it->second;
-    uint32_t slot = AllocSrvSlots(4);
+    uint32_t slot = AllocViewTable(4);
     for (int i = 0; i < 4; i++)
         dev_->CreateShaderResourceView(set.res[i], &set.sv[i], Cpu(srv_heap_.Get(), slot + i, srv_inc_));
     view_sets_.emplace(set, slot);
@@ -4417,7 +4437,8 @@ void D3D12Backend::TimeStamp(int which) {
     UINT at = UINT(frame_ % kFrames + (showing_ ? kFrames : 0)) * 2 + UINT(which);
     cl_->EndQuery(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at);
     if (which) {
-        cl_->ResolveQueryData(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at - 1, 2, stamp_rb_.Get(), (at - 1) * 8);
+        cl_->ResolveQueryData(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at - 1, 2, stamp_rb_[showing_].Get(),
+                              (at - 1) * 8);
         list.renders[frame_ % kFrames] = showing_ ? 1 : ring_resets_ == frame_resets_ ? renders_ : 0;
     }
 }
@@ -4425,8 +4446,8 @@ void D3D12Backend::TimeStamp(int which) {
 void D3D12Backend::ReadStamps() {
     Timed& list = timed_[showing_];
     uint32_t& renders = list.renders[frame_ % kFrames];
-    if (!renders || !stamps_) return;
-    const uint64_t* t = stamps_ + (frame_ % kFrames + (showing_ ? kFrames : 0)) * 2;
+    if (!renders || !stamps_[showing_]) return;
+    const uint64_t* t = stamps_[showing_] + (frame_ % kFrames + (showing_ ? kFrames : 0)) * 2;
     if (t[1] > t[0] && stamp_hz_) {
         uint64_t took = t[1] - t[0];
         if (showing_) {

@@ -615,9 +615,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 2;
     }
     if (!prepareOnly) app::MakeWindowIcons(game.xbe);
-    if (!app::PrepareGameCode(game, prepareOnly)) {
+    if (auto code = app::PrepareGameCode(game, prepareOnly); code != app::GameCode::Loaded) {
         if (prepareOnly) std::puts("Build failed. Check free space and logs/compile.log in the data folder.");
-        return 1;
+        return code == app::GameCode::Left ? 0 : 1;  // a player who stops it did not hit an error
     }
     if (prepareOnly) return 0;
 

@@ -30,7 +30,7 @@ void D3D12Backend::ResolveSamples(Target& t) {
         auto dh = Cpu(dsv_heap_.Get(), t.resolve_view, dsv_inc_);
         cl_->OMSetRenderTargets(0, nullptr, FALSE, &dh);
         SetFullViewport(t.w, t.h);
-        auto slot = AllocSrvSlots(4);
+        auto slot = AllocViewTable(1);
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
         sv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
         sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;

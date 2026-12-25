@@ -61,7 +61,10 @@ else
     export WINEPREFIX=$R/proton/wineprefix
     mkdir -p "$WINEPREFIX"
 fi
-export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES=${WINEDLLOVERRIDES:-d3d12,d3d12core,dxgi=n,b}
+# Direct3D 12 and DXGI come from Proton's vkd3d-proton, not from Wine. Overrides already set by Steam or a plugin are kept,
+# with ours last: the last one counts. With only theirs, Wine's own d3d12.dll left the game without Direct3D 12.
+[ -n "${WINEDLLOVERRIDES:-}" ] && echo "[Remade] WINEDLLOVERRIDES already set: $WINEDLLOVERRIDES" >> "$LOG"
+export WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}d3d12,d3d12core,dxgi=n,b"
 cd "$R" || exit 1
 echo "[Remade] $(date '+%F %T') wine: $W" >> "$LOG"
 exec "$W" FIFAStreet2.exe "$@" >> "$LOG" 2>&1

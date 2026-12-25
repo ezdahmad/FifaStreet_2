@@ -784,12 +784,12 @@ void ShowFailure() {
     MessageBoxW(nullptr, text.c_str(), kGame.title, MB_ICONERROR);
 }
 
-// the build on its own thread, the window on this one; false when it failed, the player stopped it, or chose Exit
-bool BuildWithWindow(std::vector<Target>& targets) {
+// the build on its own thread, the window on this one; Left when the player stopped it or chose Exit
+GameCode BuildWithWindow(std::vector<Target>& targets) {
     ULARGE_INTEGER available{};
     if (GetDiskFreeSpaceExW(CacheDir().c_str(), &available, nullptr, nullptr) && available.QuadPart < kDiskNeeded) {
         MessageBoxW(nullptr, L"Free at least 1 GB on the game drive to rebuild.", kGame.title, MB_ICONERROR);
-        return false;
+        return GameCode::Failed;
     }
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);  // no sleep while it works
     input::Init();
@@ -811,13 +811,18 @@ bool BuildWithWindow(std::vector<Target>& targets) {
     }
     worker.join();
     SetThreadExecutionState(ES_CONTINUOUS);
-    if (!ok && !g_progress.cancel) ShowFailure();
-    return ok && g_start;
+    if (ok) return g_start ? GameCode::Loaded : GameCode::Left;
+    if (g_progress.cancel) {
+        LOGR("Game code: the player stopped the preparation");
+        return GameCode::Left;
+    }
+    ShowFailure();
+    return GameCode::Failed;
 }
 
 }  // namespace
 
-bool PrepareGameCode(const GameFiles& game, bool prepareOnly) {
+GameCode PrepareGameCode(const GameFiles& game, bool prepareOnly) {
     // one build at a time: a second copy of the game started meanwhile waits for it, then finds the DLL current
     std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
     HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
@@ -826,7 +831,7 @@ bool PrepareGameCode(const GameFiles& game, bool prepareOnly) {
         if (lock) CloseHandle(lock);
         RecordFailure(L"Cannot lock the game build folder.");
         if (!prepareOnly) ShowFailure();
-        return false;
+        return GameCode::Failed;
     }
     struct Unlock {
         HANDLE mutex;
@@ -836,33 +841,35 @@ bool PrepareGameCode(const GameFiles& game, bool prepareOnly) {
     std::vector<Target> stale;
     bool ready = StaleTargets(game, images, stale);
     for (const Target& target : stale) LOGR("Game code: building %ls.dll", target.image->exe.c_str());
-    bool built = ready;
+    GameCode built = ready ? GameCode::Loaded : GameCode::Failed;
     if (ready && !stale.empty()) {
         if (prepareOnly) {
             std::puts("progress 0.1 Preparing compiler");
             std::fflush(stdout);
-            try { built = Build(stale); }
+            try { built = Build(stale) ? GameCode::Loaded : GameCode::Failed; }
             catch (const std::exception& e) {
                 LOGE("Game code: %s", e.what());
-                built = false;
+                built = GameCode::Failed;
             }
         } else built = BuildWithWindow(stale);
     }
     if (prepareOnly) {
-        if (built) std::puts(stale.empty() ? "progress 1 Already built" : "progress 1 Ready");
+        if (built == GameCode::Loaded) std::puts(stale.empty() ? "progress 1 Already built" : "progress 1 Ready");
         return built;
     }
     if (!ready) ShowFailure();
-    if (!built) return false;
+    if (built != GameCode::Loaded) return built;
     for (const Image& image : images) {
         if (image.xbe != IMAGE_XBE) continue;
         auto dll = CodeDll(image);
         remade::VerifiedFiles locked;
-        if (locked.Hold(dll) && ApprovedCode(FileIdentity(dll)) && dispatch::Load(dll)) return true;
+        if (!locked.Hold(dll)) LOGE("Game code: %ls could not be opened", dll.c_str());
+        else if (!ApprovedCode(FileIdentity(dll))) LOGE("Game code: %ls failed verification", dll.c_str());
+        else if (dispatch::Load(dll)) return GameCode::Loaded;  // it logs its own failure
     }
     MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,
                 MB_ICONERROR);
-    return false;
+    return GameCode::Failed;
 }
 
 }  // namespace app
