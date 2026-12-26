@@ -27,6 +27,7 @@
 #include <backends/imgui_impl_win32.h>
 
 #include "app/app.h"
+#include "app/crash_place.h"
 #include "app/maintenance.h"
 #include "core/input.h"
 #include "core/log.h"
@@ -61,6 +62,7 @@ void LogCodeAddress(const char* what, const void* a) {
 
 // crash dump in CrashDumps beside the exe
 LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
+    if (e && crash::Repeated(GetCurrentThreadId(), e->ExceptionRecord->ExceptionAddress)) return EXCEPTION_CONTINUE_SEARCH;
     auto dir = DataDir() / "CrashDumps";
     CreateDirectoryW(dir.c_str(), nullptr);
     SYSTEMTIME t;
@@ -71,8 +73,35 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
     auto summary = dir / name;
     summary.replace_extension(".txt");
     if (auto* out = _wfopen(summary.c_str(), L"wb")) {
+        kernel::Thread* guest = kernel::Current();
+        char place[512], access[96] = {};
+        if (e) {
+            auto at = crash::Locate(e->ExceptionRecord->ExceptionAddress);
+            crash::Access(access, sizeof(access), *e->ExceptionRecord, kernel::g_base);
+            std::snprintf(place, sizeof(place), "In %s +%llX, on %s\n%s%s", at.module, (unsigned long long)at.offset,
+                          guest ? "a game thread" : "a thread of the port", access, *access ? "\n" : "");
+        } else std::snprintf(place, sizeof(place), "On %s\n", guest ? "a game thread" : "a thread of the port");
         health::Summary(out, e ? e->ExceptionRecord->ExceptionCode : 0,
-                        e ? e->ExceptionRecord->ExceptionAddress : nullptr, GetCurrentThreadId(), !e);
+                        e ? e->ExceptionRecord->ExceptionAddress : nullptr, GetCurrentThreadId(), !e, place);
+        std::fflush(out);  // what follows reads a stack that the crash may have damaged
+        CONTEXT here{};
+        if (e) here = *e->ContextRecord;
+        else RtlCaptureContext(&here);
+        const void* calls[24];
+        int n = crash::Callers(here, calls, 24);
+        std::fputs("Calls, the crash first:\n", out);
+        for (int i = 0; i < n; i++) {
+            auto at = crash::Locate(calls[i]);
+            std::fprintf(out, "  %s +%llX\n", at.module, (unsigned long long)at.offset);
+        }
+        std::fflush(out);
+        uint32_t game[16];
+        if (int found = guest && guest->ctx ? kernel::GuestCalls(*guest->ctx, game, 16) : 0) {
+            std::fputs("In the game's own code:", out);
+            for (int i = 0; i < found; i++) std::fprintf(out, " %08X", game[i]);
+            std::fputc('\n', out);
+        }
+        health::SummaryEnd(out);
         std::fclose(out);
     }
     // the dump holds no guest memory: the guest registers and return addresses go to the log, from any thread (the
@@ -694,6 +723,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             std::ofstream report(app::DataDir() / "logs" / file);
             auto count = maintenance::Conflicts(mods, report);
             health::conflicts = count;
+            std::string names;
+            for (auto& mod : mods) names += (names.empty() ? "" : ", ") + maintenance::Utf8(std::filesystem::u8path(mod).filename());
+            health::Note(health::mods, "%s", mods.empty() ? "none" : names.c_str());
             if (auto warnings = maintenance::CheckSources(mods, report))
                 LOGR("WARNING: %u mod compatibility issues. See logs/%s", warnings, file.c_str());
             LOGR("mods: %u file overrides, see logs/%s", count, file.c_str());

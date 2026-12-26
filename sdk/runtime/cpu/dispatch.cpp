@@ -251,6 +251,16 @@ void LogGuestStack(X86Context& ctx, int words) {
     }
 }
 
+int GuestCalls(X86Context& ctx, uint32_t* out, int max) {
+    int n = 0;
+    for (uint32_t i = 0; i < 256 && n < max; i++) {
+        uint32_t a = ctx.esp + i * 4;
+        if (!mem::IsCommitted(a) || !mem::IsCommitted(a + 3)) break;
+        if (uint32_t v = R32(a); dispatch::InCode(v)) out[n++] = v;
+    }
+    return n;
+}
+
 void LogGuestMemory(X86Context& ctx) {
     auto row = [](const char* name, uint32_t at, int words) {
         char text[16 * 9 + 1];

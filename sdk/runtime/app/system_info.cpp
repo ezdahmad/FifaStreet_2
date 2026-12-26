@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "core/health.h"
 #include "core/log.h"
 #include "image_symbols.h"
 
@@ -50,6 +51,13 @@ std::string OsVersion() {
     using WineVersion = const char*(__cdecl*)();
     if (auto wine = reinterpret_cast<WineVersion>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version"))))
         name += std::string(" on Wine ") + wine();
+    // Wine also tells the system under it: the kernel's name says which one, a Steam Deck's has "valve" in it
+    using WineHost = void(__cdecl*)(const char**, const char**);
+    if (auto host = reinterpret_cast<WineHost>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_host_version")))) {
+        const char *kernel = nullptr, *release = nullptr;
+        host(&kernel, &release);
+        if (kernel) name += std::string(", ") + kernel + " " + (release ? release : "");
+    }
     return name;
 }
 
@@ -76,13 +84,16 @@ void LogSystem() {
     std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
     LOGR("%ls (%s), %s", kGame.title, IMAGE_XBE, date);
     LOGR("Path: %ls", ExeDir().c_str());
-    LOGR("OS: %s", OsVersion().c_str());
+    const std::string os = OsVersion(), cpu = CpuName();
+    LOGR("OS: %s", os.c_str());
     SYSTEM_INFO si{};
     GetNativeSystemInfo(&si);
-    LOGR("CPU: %s (%lu threads)", CpuName().c_str(), si.dwNumberOfProcessors);
+    LOGR("CPU: %s (%lu threads)", cpu.c_str(), si.dwNumberOfProcessors);
     MEMORYSTATUSEX mem{sizeof(mem)};
     GlobalMemoryStatusEx(&mem);
     LOGR("RAM: %.1f GB", mem.ullTotalPhys / 1073741824.0);
+    health::Note(health::system, "%s", os.c_str());
+    health::Note(health::machine, "%s (%lu threads), %.1f GB", cpu.c_str(), si.dwNumberOfProcessors, mem.ullTotalPhys / 1073741824.0);
     // one line per adapter, each monitor reports its own
     std::vector<std::string> seen;
     for (DWORD i = 0;; i++) {

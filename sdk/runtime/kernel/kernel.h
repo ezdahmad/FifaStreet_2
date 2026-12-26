@@ -166,6 +166,7 @@ void StartHostThread(const char* name, std::function<void(X86Context&)> fn);
 void RunDpcs(X86Context& ctx);
 void InitKernelData();
 void LogGuestStack(X86Context& ctx, int words);
+int GuestCalls(X86Context& ctx, uint32_t* out, int max);  // likely return addresses on the guest stack, the last call first
 // a crash: the guest memory each register points into and the top of the stack, to see what a wild pointer held
 void LogGuestMemory(X86Context& ctx);
 X86Context& CurrentContext();

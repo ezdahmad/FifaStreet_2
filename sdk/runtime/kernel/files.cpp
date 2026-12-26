@@ -13,6 +13,7 @@
 #include <map>
 
 #include "app/app.h"
+#include "core/health.h"
 #include "kernel/disc.h"
 #include "kernel/movie_mod.h"
 #include "kernel/kernel.h"
@@ -332,6 +333,8 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle, bool opening 
     // no Xbox name holds ':', and fs::path would take "D:" as a host drive
     for (auto& part : parts)
         if (part.find(':') != std::string::npos) return {};
+    // for a crash report: the game's own files by name, a save only as one
+    if (opening && !parts.empty()) health::Opened(best->first == kCdRom ? rest.c_str() + (rest[0] == '\\') : "(save data)");
     if (opening && best->first == kCdRom && parts.size() == 3 && Upper(parts[0]) == "DATA" &&
         Upper(parts[1]) == "MOVIES" && Upper(parts[2]).ends_with(".VP6")) {
         auto file = parts[2].substr(0, parts[2].size() - 4) + ".mp4";

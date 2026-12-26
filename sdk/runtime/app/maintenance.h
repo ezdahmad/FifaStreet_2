@@ -278,7 +278,7 @@ inline std::vector<std::string> LastCrash(const fs::path& logs, const std::strin
         if (!summary.empty()) {
             out.push_back("Summary, CrashDumps/" + Utf8(summary.filename()) + ":");
             std::ifstream text(summary);
-            for (int n = 0; n < 20 && std::getline(text, line); ++n) {
+            for (int n = 0; n < 60 && std::getline(text, line); ++n) {
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 out.push_back("| " + line);
             }

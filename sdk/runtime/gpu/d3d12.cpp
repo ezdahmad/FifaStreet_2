@@ -33,6 +33,7 @@
 
 #include "app/app.h"
 #include "core/diag.h"
+#include "core/health.h"
 #include "core/log.h"
 #include "gpu/backend.h"
 #include "gpu/raster_size.h"
@@ -1230,6 +1231,11 @@ bool D3D12Backend::CreateDevice() {
     warmedMovie_ = kernel::startupMovie ? kernel::startupMovie : kernel::introMovie;
     if (warmedMovie_) movieStream_ = std::make_unique<MovieStream>(*warmedMovie_);
     LOGR("D3D12 adapter: %ls", adapter ? ad.Description : L"default");
+    LARGE_INTEGER driver{};
+    if (adapter && SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver)))
+        health::Note(health::graphics, "%ls, driver %u.%u.%u.%u", ad.Description, HIWORD(driver.HighPart), LOWORD(driver.HighPart),
+                     HIWORD(driver.LowPart), LOWORD(driver.LowPart));
+    else health::Note(health::graphics, "%ls", adapter ? ad.Description : L"default");
     D3D12_FEATURE_DATA_D3D12_OPTIONS opt{};
     dev_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &opt, sizeof(opt));
     LOGR("D3D12 tiers: resource binding %d, resource heap %d", int(opt.ResourceBindingTier), int(opt.ResourceHeapTier));
