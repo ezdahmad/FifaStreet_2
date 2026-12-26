@@ -29,6 +29,7 @@
 namespace {
 #include "text_layouts.inc"
 #include "options.inc"
+#include "buttons.inc"
 
 // At this point the game has located the APT and its constant pool, but
 // the movie's pointers are still relative. Only edit known stock layouts.
@@ -83,7 +84,8 @@ void FifaMainMenu(X86Context& ctx, uint8_t* base) {
         }
     }
     DisplayRow(archive, ctx.eax-big);
-    ApplyTextScale(archive, ctx.eax - big);
+    ApplyTextScale(archive, ctx.eax - big);  // compares whole movies, so before the buttons
+    if (AlignButtons(archive, ctx.eax - big)) LOGR("Buttons: aligned %.24s", archive + 24);
     if (std::memcmp(archive + 24, "f_MAIN_i_0100.apt", 18)) return;
     if (ctx.eax - big != 0x2E00 || X86_MEM32(big+16) != 0x80000000 ||
         X86_MEM32(big+20) != 0x422D0000 || X86_MEM32(big+46) != 0x19080000) return;
