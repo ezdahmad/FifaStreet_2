@@ -11,8 +11,8 @@ except ImportError:  # run as a script
     import pipelines
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '2.3.5'
-TEXTURE_VERSION = '2.2.0'
+VERSION = '2.3.6'
+TEXTURE_VERSION = '2.3.6'
 NAME = f'FifaStreet2-Remade-{VERSION}-win64.zip'
 
 
@@ -193,7 +193,8 @@ def package(stage, output, hd_mods=None, compiler=None):
     for name in ('Decoder.dll', 'avcodec-62.dll', 'avformat-62.dll', 'avutil-60.dll', 'swscale-9.dll',
                  'COPYING.LGPLv2.1', 'ffmpeg-8.1.4.tar.xz', 'build-ffmpeg.sh'):
         include('ffmpeg/' + name, stage / 'ffmpeg' / name)
-    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/fs2-1.jpg', 'docs/fs2-2.jpg', 'docs/Player-guide.md', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
+    for name in ('README.md', 'REMADE.md', 'LICENSE', 'docs/fs2-1.jpg', 'docs/fs2-2.jpg', 'docs/changes-2.3.6.jpg',
+                 'docs/Player-guide.md', 'docs/NOTICES.md', 'sdk/THIRD_PARTY.txt'):
         include(name, ROOT / name)
     for name in ('resources/fonts/fonts.big', 'resources/fonts/widescrn.big', 'resources/fonts/startup.bgra',
                  'resources/pipelines.bin'):

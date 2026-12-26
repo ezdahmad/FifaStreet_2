@@ -40,7 +40,7 @@ inline bool Pool(uint32_t available, uint32_t peak, uint32_t largest) {
 
 // place: the lines that tell where it happened, each with its line end
 inline void Summary(FILE* out, uint32_t code, const void* address, uint32_t thread, bool aborted, const char* place = "") {
-    std::fprintf(out, "FIFA Street 2 Remade 2.3.5\n%s 0x%08X at %p, thread %u\n%s", aborted ? "Abort" : "Exception", code,
+    std::fprintf(out, "FIFA Street 2 Remade 2.3.6\n%s 0x%08X at %p, thread %u\n%s", aborted ? "Abort" : "Exception", code,
                  address, thread, place);
     const long long played = std::chrono::duration_cast<std::chrono::minutes>(std::chrono::steady_clock::now() - started).count();
     std::fprintf(out, "Running for %lld h %02lld min\n", played / 60, played % 60);

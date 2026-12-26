@@ -36,7 +36,7 @@ The runtime reads default.xbe from the ISO or extracted files. The recompiler va
 
 Keep the generated DLL and build identity together. Use a fresh folder for new releases. The optional FS2_START_AFTER_BUILD environment variable skips the final Start prompt during automated tests.
 
-Compile tests/memory.cpp, tests/identity.cpp, tests/maintenance.cpp, tests/pacing.cpp and tests/records.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Compile tests/shader_code.cpp the same way and link it with d3dcompiler. Compile tests/integrity.cpp the same way, link it with advapi32 and pass it a release folder that has finished its first launch. It checks the release pins. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
+Compile tests/memory.cpp, tests/identity.cpp, tests/maintenance.cpp, tests/pacing.cpp and tests/records.cpp separately as C++20 console programs with sdk/runtime on the include path. Run them in a disposable directory. Compile tests/shader_code.cpp the same way and link it with d3dcompiler. Compile tests/buttons.cpp with src on the include path too. Compile tests/crash_place.cpp the same way and run it without an argument, then with 1, 2 and 3, which each cause a crash and check its report. Compile tests/integrity.cpp the same way, link it with advapi32 and pass it a release folder that has finished its first launch. It checks the release pins. Check an extracted release with only the ISO first, then verify the second launch reuses the DLL.
 
 ## 1.3 checks
 

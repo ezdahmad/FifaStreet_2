@@ -4,7 +4,7 @@
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
-**[Download 2.3.5 for Windows](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.3.5/FifaStreet2-Remade-2.3.5-win64.zip)** for steady rain in Amsterdam. It also includes everything from 2.3.0 to 2.3.4, with smooth motion at any refresh rate and a fix for a rare crash at startup.
+**[Download 2.3.6 for Windows](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.3.6/FifaStreet2-Remade-2.3.6-win64.zip)** for menu buttons that line up with their text and clearer crash reports. The [HD Texture Mod](#hd-texture-mod) has a new version too, with cleaner button art and sharp Gamebreaker text. It also includes everything from 2.3.0 to 2.3.5, with smooth motion at any refresh rate.
 
 [Download the game](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [HD Texture Mod](#hd-texture-mod) | [Update](#how-to-update) | [Graphics](#display--graphics) | [Keyboard controls](#keyboard-controls) | [Mods](#mods) | [Roadmap](#roadmap)
 
@@ -41,7 +41,7 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 
 ## HD Texture Mod
 
-**[Download the optional HD Texture Mod 2.2.0](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.2.0/FifaStreet2-Remade-2.2.0-HD-Texture-Mod.zip)** (647 MB, textures and both clips)
+**[Download the optional HD Texture Mod 2.3.6](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.3.6/FifaStreet2-Remade-2.3.6-HD-Texture-Mod.zip)** (647 MB, textures and both clips)
 
 1. Close the game and extract the ZIP.
 2. Open the folder containing `FIFAStreet2.exe`. Create a `mods` folder if needed.
@@ -50,7 +50,11 @@ Easy Setup remembers your ISO and starts the game automatically after the first 
 
 The mod aligns the shadows behind the copyright and maintainer credit on the title screen. It also refreshes all 359 menu portraits, including Kaká, and softens the main menu highlight. It fixes the yellow Adidas top thumbnail, portrait placement in Upgrade Skills and the Trick Book highlight.
 
-The 2.2.0 mod adds space between the Skill Bills and Player labels and their numbers in the career menus. It also keeps the large player portraits inside their frames and moves the bottom bar clear of the lineup and player stats in Starting Four. The game ZIP already includes 4x text. Textures for 3D models are planned.
+The 2.3.6 mod gives the buttons smooth shadows, redraws the sticks and the L and R keys after the original game, and makes the Gamebreaker text in a match sharp.
+
+![Buttons, sticks and Gamebreaker text before and after 2.3.6](docs/changes-2.3.6.jpg)
+
+The mod also adds space between the Skill Bills and Player labels and their numbers in the career menus. It keeps the large player portraits inside their frames and moves the bottom bar clear of the lineup and player stats in Starting Four. The game ZIP already includes 4x text. Textures for 3D models are planned.
 
 ## Display & Graphics
 
@@ -96,7 +100,7 @@ The **HD Texture Mod** includes both opening videos in 16:9. The game keeps its 
 
 ## How to update
 
-**Upgrading from 2.2.x or 2.3.x?** Download only the Windows game ZIP. Keep HD Texture Mod 2.2.0. The game rebuilds its local files on first launch.
+**Upgrading from 2.2.x or 2.3.x?** Download the Windows game ZIP. If you use the HD Texture Mod, download its 2.3.6 ZIP too and replace the `HD Texture Mod` folder in `mods`. An older version of the mod still works. The game rebuilds its local files on first launch.
 
 Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, **SaveBackups**, **settings.toml**, **mods** and **assets** from your old folder if present. Open **FIFAStreet2.exe** and check your saves before removing the backup.
 
