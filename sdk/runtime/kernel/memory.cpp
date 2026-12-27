@@ -22,6 +22,7 @@
 namespace mem {
 
 static uint8_t* g_base = nullptr;
+static_assert(kPhysicalSize - 1 <= kPhysicalMask && uint64_t(kGameHeapSize) + kKernelDataSize < kPhysicalSize);
 static std::recursive_mutex g_lock;
 
 uint8_t* Base() { return g_base; }
@@ -392,7 +393,7 @@ uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint3
     size = (size + kPage - 1) & ~(kPage - 1);
     if (!size) size = kPage;
     align = std::max<uint32_t>(align, kPage);
-    uint32_t lo = kContiguousBase | (lowest & (kPhysicalSize - 1));
+    uint32_t lo = kContiguousBase | (lowest & kPhysicalMask);
     uint32_t hi = highest >= kPhysicalSize - 1 ? kContiguousBase + kPhysicalSize - 1 : kContiguousBase | highest;
     // highest fit first: low memory stays free for requests limited to it (D3D report pages, first 16 MB)
     uint32_t a = g_contig.Alloc(size, align, lo, hi, true);
@@ -483,7 +484,7 @@ uint32_t AllocationSize(uint32_t va) {
 }
 
 uint32_t PhysicalFromVirtual(uint32_t va) {
-    if (InPhysical(va)) return va & (kPhysicalSize - 1);
+    if (InPhysical(va)) return va & kPhysicalMask;
     return va;
 }
 

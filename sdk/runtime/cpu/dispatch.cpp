@@ -128,6 +128,7 @@ X86Func* Find(uint32_t guest) {
 
 // host code the guest may call through a pointer gets an address in this range
 constexpr uint32_t kHostThunkBase = 0xFD000000;
+static_assert(uint64_t(mem::kWriteCombineBase) + mem::kPhysicalSize <= kHostThunkBase);
 static std::vector<X86Func*> g_host_thunks;
 static std::mutex g_host_lock;
 

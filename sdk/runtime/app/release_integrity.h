@@ -5,14 +5,14 @@
 
 namespace remade {
 // Only update these pins after reviewing the inputs and reproducing the USA build.
-inline constexpr char kCodeSha256[] = "5278235066227ad3bbb2e587db835243e1e0c438407bd3b5ab578956360f347c";
-inline constexpr char kArchiveSha256[] = "25d0a65f04bec5747cf2028fafea7c97d41d3bab17c75f2c35499eed4dd0d947";
+inline constexpr char kCodeSha256[] = "59aaa40aa25d0c2994eac23222866352b4b18172e4b26fa610987d1d7182522b";
+inline constexpr char kArchiveSha256[] = "f469f104de717546800ea166e1af3b2e6e2e888b93bd2f77f3b77aa68dba20c7";
 struct CompilerInput { const char* path; const char* digest; };
 inline constexpr CompilerInput kCompilerInputs[] = {
-    {"FIFAStreet2.lib", "2117d52381971a52104bf3ab4ed438b831ba3eaecc3c2f9532c1119f3da90e8f"},
+    {"FIFAStreet2.lib", "33661bb4a7dc4ebd1a1e782447ab3669bc82b865b7873f7a29b59a6e4636a380"},
     {"LLVM-LICENSE.txt", "a9ed3eae930adbc631b83300b78ab5d228c9b1e4560d64ec4b4ea2bcf69f4569"},
     {"clang.exe", "57e32b1ea2456f12f97bf802453171bbff12d56b2c486b4eca0c75343c0cda2c"},
-    {"config/game.toml", "4f006b5e1a59176624d3c6465269b43887f3058a2333a0890cf7aadcd5146379"},
+    {"config/game.toml", "74701021927a78aa5fe6569598e3c283239d1f24768d2ffffc11e50e01f28d97"},
     {"include/cpu/x86_context.h", "176b2a78b6121f34b5af164739ea6be54f3aae0daa555417e5fdab2b877a46dd"},
     {"include/cpu/x86_ops.h", "910ae34b78ec7491deeea2acb9d8b122f0825712ed85ecf05a5f24375ca11543"},
     {"include/freestanding/cmath", "23a6c69e2006c9b7cd6f44f7cf1923295a794554b5dfc9fe5c6063f5e20f4442"},

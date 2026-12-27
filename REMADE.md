@@ -32,7 +32,7 @@ The developer build has a local game DLL. The Windows release omits that DLL, co
 
 ## First launch
 
-The runtime reads default.xbe from the ISO or extracted files. The recompiler validates the title, entry point and expected operands before emitting the 96 MiB heap request and logical XFN texture coordinates. It leaves the Xbox image unchanged.
+The runtime reads default.xbe from the ISO or extracted files. The recompiler validates the title, entry point and expected operands before emitting the larger heap request and logical XFN texture coordinates. `FifaGameHeap` in `src/game/hooks.cpp` then sets its final size from `kGameHeapSize`. It leaves the Xbox image unchanged.
 
 Keep the generated DLL and build identity together. Use a fresh folder for new releases. The optional FS2_START_AFTER_BUILD environment variable skips the final Start prompt during automated tests.
 
@@ -62,13 +62,13 @@ Use F11 to preview anti-aliasing. Check the default MSAA 4x setting, the fallbac
 
 - The EXE, Xbox executable and generated DLL must all match the build record. File dates alone never authorize reuse. Linking writes a pending file beside the DLL. A failed replacement restores the previous record when possible. If interrupted, a mismatch forces another build.
 - Save snapshots cover E/UDATA and E/TDATA per instance. Only completed snapshots count toward retention. Startup and clean exit skip unchanged content and internal relaunches. A crash can still lose progress since the previous snapshot.
-- The physical pool warning starts at 4 MiB free or a largest block of 2 MiB. It resets after recovery to 6 MiB free and a 3 MiB block. It does not measure usage inside the 96 MiB game heap.
+- The physical pool warning starts at 4 MiB free or a largest block of 2 MiB. It resets after recovery to 6 MiB free and a 3 MiB block. It does not measure usage inside the game heap. When that is full, the log warns with the size that found no room, and crash reports have a "Game memory" line.
 - Every 600 game frames the log reports cumulative counters. Late means a game frame interval over 1.5 times the target. Loading and pauses count. Overshoot measures the wait past the scheduled midpoint, not monitor display latency.
 - The 60 FPS cap schedules the second presentation 8.33 ms after the first submission starts. Blocking presentation time counts toward that interval. V7 geometry matching is unchanged.
 
 ## Changes and checks
 
-- The runtime provides 128 MiB of guest physical memory. The DLL requests 96 MiB, leaving at most 31 MiB after the kernel reservation. Large allocations log current, free, peak and largest contiguous sizes in KiB. Guest available pages include other memory categories.
+- The runtime provides 192 MiB of guest physical memory. The game heap takes 160 MiB, leaving at most 31 MiB after the kernel reservation. With the HD Texture Mod it needs up to 76 MiB in Rule The Street, 23 MiB of it in one piece for the portraits. Both sizes are in `sdk/runtime/kernel/memory.h`. Large allocations log current, free, peak and largest contiguous sizes in KiB. Guest available pages include other memory categories.
 - V7 interpolates marker geometry and projected shadows and avoids using the same previous draw twice. Use 60 base FPS with frame interpolation on. Test sprinting, Gamebreaker and goals in Marseille. Check Trick Book, Controls and match exit with the 4× fonts enabled.
 - The first enabled mod still wins. Check the game log for conflicting fe and ig archives. Keep the merged HUD pack above the packs it incorporates. Rebuild it after changing those packs. The runtime reports overrides and mismatched index providers without combining archives.
 - The runtime scales recognized stock APT layouts in memory. The two HUD atlases ship in resources/fonts. Explicit mod files take priority. The generated game DLL, ISO, optional texture mods and saves stay local.

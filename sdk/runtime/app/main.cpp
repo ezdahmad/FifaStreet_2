@@ -34,6 +34,7 @@
 #include "core/health.h"
 #include "gpu/backend.h"
 #include "image_symbols.h"
+#include "kernel/game_heap.h"
 #include "kernel/kernel.h"
 #include "xdk/d3d8.h"
 
@@ -83,6 +84,11 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
         } else std::snprintf(place, sizeof(place), "On %s\n", guest ? "a game thread" : "a thread of the port");
         health::Summary(out, e ? e->ExceptionRecord->ExceptionCode : 0,
                         e ? e->ExceptionRecord->ExceptionAddress : nullptr, GetCurrentThreadId(), !e, place);
+        game_heap::Use heap;
+        const bool known = game_heap::Read(kernel::g_base, heap);
+        std::fprintf(out, "Game memory KiB: %s%u, free %u, largest %u, loads without room %u (last %u)\n",
+                     known ? "" : "not readable, ", heap.total >> 10, heap.free >> 10, heap.largest >> 10,
+                     game_heap::refused.load(), game_heap::refused_bytes.load() >> 10);
         std::fflush(out);  // what follows reads a stack that the crash may have damaged
         CONTEXT here{};
         if (e) here = *e->ContextRecord;

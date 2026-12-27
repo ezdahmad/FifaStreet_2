@@ -20,6 +20,7 @@
 
 #include "core/log.h"
 #include "cpu/x86_ops.h"
+#include "kernel/game_heap.h"
 #include "kernel/kernel.h"
 
 #include "app/app.h"
@@ -66,6 +67,27 @@ void ApplyTextScale(uint8_t* archive, uint32_t constants) {
     }
 }
 } // namespace
+
+// The game creates one heap for nearly all it loads: 40 MiB on the console, 96 MiB in the compiled code. With a texture mod
+// one portrait sheet takes 23 MiB in one piece, and an invitation in Rule The Street needs it beside the next screen's
+// pictures. Played matches leave the heap in pieces, so that failed and the game crashed on the missing sheet (issue 6).
+void FifaGameHeap(X86Context& ctx, uint8_t* base) {
+    X86_MEM32(X86_MEM32(ctx.esp)) = mem::kGameHeapSize;  // the settings' first field
+    LOGR("Game heap: %u MiB", mem::kGameHeapSize >> 20);
+}
+
+// [ebp+0xC] is the size that found no room in the heap at [ebp-0xC], still locked here. The game's small side heaps fill up
+// by design and it then takes the main one, so only that one counts.
+void FifaHeapFull(X86Context& ctx, uint8_t* base) {
+    if (X86_MEM32(ctx.ebp - 0xCu) != X86_MEM32(game_heap::kTable)) return;
+    const uint32_t size = X86_MEM32(ctx.ebp + 0xCu);
+    game_heap::refused_bytes = size;
+    if (game_heap::refused.fetch_add(1) >= 16) return;
+    game_heap::Use use;
+    const bool known = game_heap::Read(base, use);
+    LOGR("WARNING the game's memory is full: no room for %u KiB (free %u KiB, largest %u KiB%s). Check HD mod usage.",
+         size >> 10, use.free >> 10, use.largest >> 10, known ? "" : ", heap not readable");
+}
 
 // At 0x1623A8 the archive lookup returned the constants, before APT relocates
 // the movie. Recognize the stock and 4x USA layouts and constants. Different

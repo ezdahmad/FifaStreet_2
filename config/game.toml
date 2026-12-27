@@ -1,7 +1,7 @@
 # FIFA Street 2 Remade | USA Xbox executable and recompiler settings
 
 [xbe]
-remade = true  # compile the 96 MiB heap and logical XFN atlas coordinates
+remade = true  # compile a larger heap (its final size comes from FifaGameHeap) and logical XFN atlas coordinates
 path = "assets/default.xbe"
 title = 0x45410085
 entry = 0x24D8BE
@@ -13,6 +13,16 @@ library = "FIFAStreet2.dll"  # <exe>.dll, which the executable delay loads
 
 # extra entry points
 [functions]
+
+# sub_0018F8A0 creates the game's own heap from the settings [esp] points at: give it the size texture mods need.
+[[hook]]
+at = 0x18F8CE
+call = "FifaGameHeap"
+
+# sub_0022249E found no free block: note what the game asked for, since it goes on without checking (issue 6).
+[[hook]]
+at = 0x22273C
+call = "FifaHeapFull"
 
 # Install the built-in menu row before APT resolves movie offsets.
 [[hook]]
