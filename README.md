@@ -4,7 +4,7 @@
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
-**[Download 2.3.6 for Windows](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.3.6/FifaStreet2-Remade-2.3.6-win64.zip)** for menu buttons that line up with their text and clearer crash reports. The [HD Texture Mod](#hd-texture-mod) has a new version too, with cleaner button art and sharp Gamebreaker text. It also includes everything from 2.3.0 to 2.3.5, with smooth motion at any refresh rate.
+**[Download 2.3.7 for Windows](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.3.7/FifaStreet2-Remade-2.3.7-win64.zip)** to fix the crash when you are invited to a tournament in Rule The Street. It also includes everything from 2.3.0 to 2.3.6, with smooth motion at any refresh rate. The [HD Texture Mod](#hd-texture-mod) stays at 2.3.6.
 
 [Download the game](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [HD Texture Mod](#hd-texture-mod) | [Update](#how-to-update) | [Graphics](#display--graphics) | [Keyboard controls](#keyboard-controls) | [Mods](#mods) | [Roadmap](#roadmap)
 
@@ -100,7 +100,7 @@ The **HD Texture Mod** includes both opening videos in 16:9. The game keeps its 
 
 ## How to update
 
-**Upgrading from 2.2.x or 2.3.x?** Download the Windows game ZIP. If you use the HD Texture Mod, download its 2.3.6 ZIP too and replace the `HD Texture Mod` folder in `mods`. An older version of the mod still works. The game rebuilds its local files on first launch.
+**Upgrading from 2.2.x or 2.3.x?** Download the Windows game ZIP. HD Texture Mod 2.3.6 hasn't changed, so keep it if you have it. If yours is older, it still works, or download the 2.3.6 ZIP and replace the `HD Texture Mod` folder in `mods`. The game rebuilds its local files on first launch.
 
 Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, **SaveBackups**, **settings.toml**, **mods** and **assets** from your old folder if present. Open **FIFAStreet2.exe** and check your saves before removing the backup.
 
