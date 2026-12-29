@@ -64,7 +64,7 @@ void VideoDisplayFailed();
 bool VideoPad(int port, input::Pad& pad);
 bool SaveVideo();
 bool SaveGamePath();
-void Load();
+std::wstring Load();  // what to tell the player about a file with bad lines, nothing when it is fine
 void Save();
 void LogSettings();  // every setting, as the settings file has them
 void LogSystem();    // the machine and the settings, at a run's start

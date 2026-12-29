@@ -66,6 +66,8 @@ Remade loads optional packs from the `mods` folder beside `FIFAStreet2.exe`. The
 
 If multiple packs replace the same file, **the first pack listed wins**. Check `logs/mod-conflicts.txt` for conflicts.
 
+Each line of `active.txt` is the name of a folder in `mods`. Other paths are left out, and `logs/fifast2.log` names them.
+
 To disable a pack, put `#` at the start of its line and restart. To test without any mods, set the environment variable `FS2_MODS=0` before launching.
 
 Keep the menu and HUD files together. If you are upgrading from the separate `HD Menu Textures 2x` and `HD HUD Textures 2x` packs, disable both old entries before enabling `HD Texture Mod`. The pack changes 2D artwork and opening videos. Player models are unchanged.
@@ -94,6 +96,7 @@ Check `logs/fifast2.log` for `Movie mod:` lines showing the selected file, decod
 - **logs/fifast2.log** records frame timing and warns when the game's memory runs low. After a crash, the next logs also include its details, so you can send this file even if you have started the game again.
 - **logs/fifast2.1.log** to **fifast2.3.log** are the three sessions before it.
 - **CrashDumps** contains local reports and dumps. Each **.txt** file tells where the game crashed, your system, graphics card and mods. To report a crash, put the **CrashDumps** and **logs** folders in one ZIP, because GitHub does not accept **.dmp** files on their own. Review them before sharing: logs contain folder paths.
+- If a line in **settings.toml** can't be read, the game tells you which one, sets that setting back to its default and keeps all others. **settings.broken.toml** is your file as it was.
 - Keep **FIFAStreet2.build-id** with the DLL. A missing or mismatched record triggers a rebuild. Keep **compiler.zip** and **compiler.sha256** in the game folder for offline repairs.
 - The first launch after this update rebuilds the game DLL once. The launcher verifies the compiler before using it and checks the generated DLL before loading it. If verification fails, extract the Windows ZIP into a clean folder and select your USA Xbox image again. Keep your original folder until you have transferred your saves.
 

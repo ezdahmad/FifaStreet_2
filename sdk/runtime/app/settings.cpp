@@ -12,10 +12,10 @@
 #include <fstream>
 #include <sstream>
 
-#include <toml++/toml.hpp>
-
 #include "app/app.h"
+#include "app/settings_file.h"
 #include "core/log.h"
+#include "core/text_file.h"
 
 namespace app {
 
@@ -24,6 +24,9 @@ namespace {
 const char* kModes[] = {"fullscreen", "borderless", "windowed"};
 
 std::filesystem::path File() { return DataDir() / kGame.settings; }
+std::filesystem::path BrokenFile() { return File().replace_extension(".broken.toml"); }  // as it was, with the bad lines
+
+bool SaveKeys(std::initializer_list<const char*> keys);
 
 }  // namespace
 
@@ -32,14 +35,16 @@ Settings& Get() {
     return s;
 }
 
-void Load() {
+std::wstring Load() {
     Settings& s = Get();
-    toml::table t;
-    try {
-        t = toml::parse_file(File().string());
-    } catch (...) {
-        return;
+    std::error_code ec;
+    const auto file = text::Read(File());
+    if (!file) {
+        if (std::filesystem::exists(File(), ec)) LOGE("settings: the file cannot be read, using the defaults");
+        return {};
     }
+    std::vector<std::string> bad;
+    const toml::table t = ParseSettings(*file, bad);
     std::string mode = t["display_mode"].value_or(std::string(kModes[uint32_t(s.display_mode)]));
     for (uint32_t i = 0; i < 3; i++)
         if (mode == kModes[i]) s.display_mode = DisplayMode(i);
@@ -96,6 +101,20 @@ void Load() {
         else *o.value = t[o.key].value_or(*o.value);
     }
     if (kGame.load) kGame.load(&t);
+    if (bad.empty()) return {};
+
+    // written anew without the bad lines, so that this is told once
+    const bool kept = SaveKeys({});
+    const auto name = File().filename().wstring();
+    std::wstring told = L"The game cannot read " + name + L". All settings are back to their defaults.";
+    if (bad.size() < kMostBadLines) {
+        told = L"The game cannot read part of " + name + L". These settings are back to their defaults, all others are kept:\n";
+        for (size_t i = 0; i < bad.size() && i < 10; ++i) told += L"\nLine " + std::filesystem::u8path(bad[i]).wstring().substr(0, 90);
+        if (bad.size() > 10) told += L"\n...";
+    }
+    // only the name of the setting: its value can be private, and logs are posted
+    for (auto& line : bad) LOGR("settings: cannot read line %.60s", line.substr(0, line.find('=')).c_str());
+    return kept ? told + L"\n\nThe file as it was is now " + BrokenFile().filename().wstring() + L"." : told;
 }
 
 namespace {
@@ -139,13 +158,19 @@ void Save() {
     f << Table() << "\n";
 }
 
+namespace {
+
 // Update only the requested keys, preserving controls, mods and unknown keys.
-static bool SaveKeys(std::initializer_list<const char*> keys) {
+bool SaveKeys(std::initializer_list<const char*> keys) {
     auto path = File(), tmp = path;
     tmp += L".video.tmp";
     try {
         toml::table t;
-        if (std::filesystem::exists(path)) t = toml::parse_file(path.string());
+        if (std::filesystem::exists(path)) {
+            std::vector<std::string> bad;
+            t = ParseSettings(text::Read(path).value(), bad);
+            if (!bad.empty()) std::filesystem::copy_file(path, BrokenFile(), std::filesystem::copy_options::overwrite_existing);
+        }
         auto values = Table();
         for (auto key : keys)
             t.insert_or_assign(key, *values.get(key));
@@ -158,6 +183,8 @@ static bool SaveKeys(std::initializer_list<const char*> keys) {
     LOGR("Could not save settings");
     return false;
 }
+
+}  // namespace
 
 bool SaveGamePath() { return SaveKeys({"game_path"}); }
 

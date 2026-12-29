@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "app/maintenance.h"
 #include "core/health.h"
+#include "core/text_file.h"
 #include <sstream>
 #include <mutex>
 #include <thread>
@@ -154,5 +155,27 @@ int main() {
     for (int i = 0; i < 5000; ++i) crash += "[   51.002] error:   from ? +0\n";
     write("logs/game.1.log", crash);
     CHECK(LastCrash("logs", "game", "none").size() == 1 + 1 + 40 + 400 + 1);
+    // The list of mods: whatever stands in it, the game starts, and loads from its mods folder only.
+    fs::create_directories(fs::u8path("mods/HD Pack"));
+    fs::create_directories(fs::u8path("mods/T\xC3\xA9st/inner"));
+    fs::create_directories("outside");
+    auto active = [](const std::string& bytes, std::vector<std::string>& skipped) {
+        std::ofstream("mods/active.txt", std::ios::binary) << bytes;
+        skipped.clear();
+        auto mods = ActiveMods("mods", text::Read("mods/active.txt").value(), skipped);
+        for (auto& m : mods) m = m.substr(5);
+        return mods;
+    };
+    using List = std::vector<std::string>;
+    List skipped;
+    CHECK(active("# comment\r\nHD Pack\r\n\r\n  T\xC3\xA9st \r\n", skipped) == (List{"HD Pack", "T\xC3\xA9st"}) && skipped.empty());
+    CHECK(active("\xEF\xBB\xBFHD Pack\r\nHD Pack2\r\n", skipped) == List{"HD Pack"} && skipped == List{"HD Pack2: no such folder in mods"});
+    CHECK(active("T\xE9st\r\nHD Pack", skipped).back() == "HD Pack");  // not UTF-8: must not throw, whatever this PC's code page
+    CHECK(active(std::string("\xFF\xFEH\0D\0 \0P\0a\0c\0k\0\r\0\n\0", 20), skipped) == List{"HD Pack"} && skipped.empty());
+    CHECK(active("T\xC3\xA9st/inner/\r\n", skipped) == List{"T\xC3\xA9st\\inner"});
+    CHECK(active("HD Pack\r\nhd pack\r\nHD Pack/\r\n", skipped) == List{"HD Pack"} && skipped.size() == 2);
+    CHECK(active("..\\outside\r\n../outside\r\nHD Pack/../../outside\r\n.\r\nC:\\\r\nC:outside\r\n\\\\server\\share\r\n/outside\r\n" +
+                 Utf8(fs::absolute("outside")), skipped).empty() && skipped.size() == 9);
+    CHECK(active("", skipped).empty() && skipped.empty());
     std::puts("Snapshot, mod, pressure, crash summary and last crash checks passed");
 }

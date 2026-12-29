@@ -32,6 +32,7 @@
 #include "core/input.h"
 #include "core/log.h"
 #include "core/health.h"
+#include "core/text_file.h"
 #include "gpu/backend.h"
 #include "image_symbols.h"
 #include "kernel/game_heap.h"
@@ -606,6 +607,67 @@ void Pace() {
     WaitUntil(next);
 }
 
+namespace {
+
+// a window of that process the player can see
+HWND WindowOf(DWORD process) {
+    struct Search {
+        DWORD process;
+        HWND found;
+    } search{process, nullptr};
+    EnumWindows([](HWND hwnd, LPARAM to) -> BOOL {
+        auto& s = *reinterpret_cast<Search*>(to);
+        DWORD owner = 0;
+        GetWindowThreadProcessId(hwnd, &owner);
+        if (owner == s.process && IsWindowVisible(hwnd)) s.found = hwnd;
+        return !s.found;
+    }, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+// Two games on one data folder would write the same saves and logs. When one runs already, its window comes to the front
+// and this start ends: false. One that is closing gets the time for it, and one that hangs keeps nobody from playing.
+bool OnlyGame(bool relaunched) {
+    std::error_code ec;
+    auto folder = std::filesystem::weakly_canonical(DataDir(), ec).wstring();
+    CharLowerBuffW(folder.data(), DWORD(folder.size()));
+    uint64_t id = 14695981039346656037ull;  // FNV-1a
+    for (wchar_t c : folder) id = (id ^ c) * 1099511628211ull;
+    const std::wstring name = L"Local\\" + std::wstring(kGame.name) + L"-" + std::to_wstring(id) + L"-" +
+                              std::to_wstring(std::max(1, Instance()));
+    const ULONGLONG began = GetTickCount64();
+    for (;;) {
+        // It holds the number of the process that runs and is there as long as that one is: its handle stays open.
+        HANDLE shared = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(DWORD), name.c_str());
+        const bool taken = GetLastError() == ERROR_ALREADY_EXISTS;
+        auto* running = shared ? static_cast<DWORD*>(MapViewOfFile(shared, FILE_MAP_WRITE, 0, 0, sizeof(DWORD))) : nullptr;
+        if (!running) return true;
+        bool start = !taken || relaunched;  // a restart takes over while the game before it still shows its picture
+        if (!start) {
+            const HWND window = WindowOf(*running);
+            if (window && SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 2000, nullptr)) {  // it answers
+                if (IsIconic(window)) ShowWindowAsync(window, SW_RESTORE);
+                if (!TestWindow()) SetForegroundWindow(window);
+                return false;
+            }
+            if (GetTickCount64() - began > 8000) {
+                start = MessageBoxW(nullptr, L"The game is still running, but it does not answer. Start it again anyway?",
+                                    kGame.short_title, MB_ICONQUESTION | MB_YESNO) == IDYES;
+                if (!start) return false;
+            }
+        }
+        if (start) {
+            *running = GetCurrentProcessId();
+            return true;
+        }
+        UnmapViewOfFile(running);
+        CloseHandle(shared);
+        Sleep(100);
+    }
+}
+
+}  // namespace
+
 }  // namespace app
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
@@ -646,10 +708,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
     // one log a session: a relaunch into another image carries on its predecessor's
     bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
+    if (!prepareOnly && !app::OnlyGame(relaunched)) return 0;
     std::string log = app::kGame.log;
     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
     logx::Init((app::DataDir() / "logs").string(), log, relaunched);
-    app::Load();
+    const std::wstring settings = app::Load();
     if (app::kGame.init) app::kGame.init();
     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
     else {
@@ -662,6 +725,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             logx::Flush();
         }
     }
+    if (!settings.empty() && !prepareOnly) MessageBoxW(nullptr, settings.c_str(), app::kGame.short_title, MB_ICONWARNING);
 
     app::GameFiles game;
     if (!app::FindGame(game, selected)) {
@@ -726,21 +790,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
     // mods: the folders listed in mods/active.txt, first wins; FS2_MODS=0 starts the game without them
     {
-        std::vector<std::string> mods;
+        std::vector<std::string> mods, skipped;
         const char* off = std::getenv("FS2_MODS");
-        auto list_path = app::ExeDir() / "mods" / "active.txt";
+        const auto folder = app::ExeDir() / "mods";
+        auto list_path = folder / "active.txt";
         std::error_code list_error;
         if (!std::filesystem::exists(list_path, list_error) && !list_error)
-            list_path = list_path.parent_path() / "ativos.txt";  // Compatibility with existing installations.
-        std::ifstream list(list_path);
-        std::string line;
-        while (!(off && std::string(off) == "0") && std::getline(list, line)) {
-            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-            if (line.empty() || line[0] == '#') continue;
-            std::filesystem::path d = app::ExeDir() / "mods" / std::filesystem::u8path(line);
-            std::error_code ec;
-            if (std::filesystem::is_directory(d, ec)) mods.push_back(reinterpret_cast<const char*>(d.u8string().c_str()));
-        }
+            list_path = folder / "ativos.txt";  // Compatibility with existing installations.
+        try {
+            if (!(off && std::string(off) == "0")) mods = maintenance::ActiveMods(folder, text::Read(list_path).value_or(""), skipped);
+        } catch (...) { LOGE("mods: could not read the list"); }
+        for (auto& line : skipped) LOGR("WARNING: mods: left out %s", line.c_str());
         kernel::MountMods(mods);
         try {
             auto file = app::Instance() > 1 ? "mod-conflicts-" + std::to_string(app::Instance()) + ".txt"
@@ -753,7 +813,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             health::Note(health::mods, "%s", mods.empty() ? "none" : names.c_str());
             if (auto warnings = maintenance::CheckSources(mods, report))
                 LOGR("WARNING: %u mod compatibility issues. See logs/%s", warnings, file.c_str());
-            LOGR("mods: %u file overrides, see logs/%s", count, file.c_str());
+            LOGR("mods: %zu active, %u files in more than one of them, see logs/%s", mods.size(), count, file.c_str());
             if (!report) LOGE("mods: could not write report");
         } catch (...) { LOGE("mods: conflict scan incomplete"); }
     }

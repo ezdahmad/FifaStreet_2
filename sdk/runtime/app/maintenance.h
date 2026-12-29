@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <windows.h>
@@ -113,6 +114,29 @@ inline void Snapshot(const fs::path& hdd, const fs::path& dest) {
     }
     // Prune only our own completed snapshots after the new one is committed.
     for (size_t i = 0; i + 5 <= copies.size(); ++i) fs::remove_all(copies[i]);
+}
+
+// The mods that mods/active.txt lists, a folder in `mods` on each line, the first one wins. A line that is no such folder
+// is left out and told in `skipped`: the list must never keep the game from starting, nor load from anywhere else.
+inline std::vector<std::string> ActiveMods(const fs::path& mods, const std::string& list, std::vector<std::string>& skipped) {
+    std::vector<std::string> found;
+    std::istringstream in(list);
+    for (std::string line; std::getline(in, line);) {
+        const auto first = line.find_first_not_of(" \t\r"), last = line.find_last_not_of(" \t\r");
+        if (first == line.npos || line[first] == '#') continue;
+        line = line.substr(first, last - first + 1);
+        std::error_code ec;
+        auto folder = fs::u8path(line).lexically_normal();
+        if (!folder.has_filename()) folder = folder.parent_path();
+        if (folder.empty() || folder == "." || folder.has_root_path() || *folder.begin() == "..")
+            skipped.push_back(line + ": not a folder in mods");
+        else if (!fs::is_directory(mods / folder, ec))
+            skipped.push_back(line + ": no such folder in mods");
+        else if (std::any_of(found.begin(), found.end(), [&](auto& f) { return fs::equivalent(fs::u8path(f), mods / folder, ec); }))
+            skipped.push_back(line + ": already in the list");
+        else found.push_back(Utf8(mods / folder));
+    }
+    return found;
 }
 
 struct CaseLess {

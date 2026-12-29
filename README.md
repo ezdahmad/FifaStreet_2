@@ -94,7 +94,7 @@ If your keyboard has no number pad, you can use the mouse for tricks with `mouse
 
 ## Mods
 
-Each pack has its own folder in `mods`. List one folder name per line in `mods/active.txt`. If two packs replace the same file, the first entry wins. Check `logs/mod-conflicts.txt` for conflicts.
+Each pack has its own folder in `mods`. List one folder name per line in `mods/active.txt`. If two packs replace the same file, the first entry wins. Check `logs/mod-conflicts.txt` for conflicts. If a mod doesn't load, `logs/fifast2.log` says which line was left out and why.
 
 The **HD Texture Mod** includes both opening videos in 16:9. The game keeps its original audio and skip controls. See the [cinematic guide](docs/Player-guide.md#hd-cinematics) for filenames, timing and setup.
 

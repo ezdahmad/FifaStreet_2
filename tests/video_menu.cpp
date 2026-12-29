@@ -127,7 +127,18 @@ int main(){
     sampleMask=2|4;assert(RasterSamples(Get())==4);
     sampleMask=2;assert(RasterSamples(Get())==2);
     sampleMask=0;assert(RasterSamples(Get())==1);
-    std::ofstream(file)<<"bad toml";assert(!SaveVideo()&&std::filesystem::file_size(file)==8);
-    std::filesystem::remove(file);std::filesystem::remove(dir);
+    // A broken line costs only itself. It is told once, and the file as it was is kept.
+    const auto broken=dir/"video-menu-test.broken.toml";
+    std::ofstream(file,std::ios::binary)<<"bad toml\nvolume=70\n";
+    Get()={};const std::wstring told=Load();
+    assert(Get().volume==70&&told.find(L"Line 1: bad toml")!=told.npos&&told.find(L"video-menu-test.broken.toml")!=told.npos);
+    assert(std::filesystem::file_size(broken)==19&&Load().empty()&&Get().volume==70);
+    std::ofstream(file,std::ios::binary)<<"bad toml";
+    assert(SaveVideo()&&std::filesystem::file_size(broken)==8&&Load().empty());
+    // One that can't be read is never written over.
+    HANDLE locked=CreateFileW(file.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr);
+    assert(locked!=INVALID_HANDLE_VALUE&&!SaveVideo()&&Load().empty());CloseHandle(locked);
+    assert(SaveVideo());
+    std::filesystem::remove(file);std::filesystem::remove(broken);std::filesystem::remove(dir);
     ImGui::DestroyContext();puts("Navigation, timeout, failure, cancel, save, reload and custom settings passed");
 }
