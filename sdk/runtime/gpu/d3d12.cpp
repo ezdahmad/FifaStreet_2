@@ -614,6 +614,7 @@ public:
     void TracePicture(Target& t,const char* kind) {
         static const bool on=std::getenv("FS2_TRACE_FLASH")!=nullptr;
         if (!on) return;
+        Resolve(t);
         constexpr unsigned w=384,h=216,N=360;
         if (history_.empty()) history_.resize(N);
         auto& slot=trace_[trace_seq_%8];
@@ -738,6 +739,7 @@ private:
     unsigned samples_ = 1;
     unsigned RequestedSamples() const;
     void RasterTarget(Target& t);
+    void ResolveColour(Target& t, ID3D12Resource* to, D3D12_RESOURCE_STATES& state);
     void ResolveSamples(Target& t);
     void Resolve(Target& t) {
         ResolveSamples(t);
@@ -774,7 +776,7 @@ private:
                                         const PsoKey& k);
     void PreparePipelines();
     void UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
-                         GuestExtent size, DrawConstants& c);
+                         GuestExtent size, bool from_edge, DrawConstants& c);
     void FillTextureConstants(const State& s, const DrawTextures& stages, DrawConstants& c);
     void FillTexelConstants(int i, const TextureDesc& d, const DrawTextures& stages, DrawConstants& c);
     void CaptureDraw(const State& s, uint32_t prim, uint32_t count, const PsoKey& k, const DrawConstants& c,
@@ -1029,6 +1031,7 @@ private:
         bool shaped = false;
         uint32_t prim = 0, count = 0;  // the draw it is of
         bool unit = false;             // UnitTexcoords
+        bool from_edge = false;        // FromEdge
         uint16_t regs = 0;
         uint32_t vertex_count = 0;
         Topology topology = Topology::Triangles;
@@ -1038,7 +1041,7 @@ private:
         bool index16 = false;
         uint32_t index_count = 0, draw_count = 0;
         int32_t base_vertex = 0;
-        void Keep(const Assembled& a, uint32_t of_prim, uint32_t of_count, bool of_unit);
+        void Keep(const Assembled& a, uint32_t of_prim, uint32_t of_count, bool of_unit, bool of_edge);
         void Restore(Assembled& a) const;
     };
     GeoRec* CurrentGeo() { return geo_cur_ < geo_log_.size() ? &geo_log_[geo_cur_] : nullptr; }
@@ -1062,7 +1065,7 @@ private:
     std::vector<Kept> pictures_;  // finished, waiting for their time
     int held_ = -1;                   // the frame itself among them
     bool held_ok_ = false;
-    int Keep(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, const Target& like);
+    int Keep(Target& t);
     void Kick();
     void SwapLists();
     void PutUp(Target* t, uint64_t drawn);
@@ -2852,10 +2855,17 @@ void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c) {
     }
 }
 
+// what the console's library adds to every viewport, in console pixels
+constexpr float kXdkOffset = 0.53125f;
+
 void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
-                                   GuestExtent size, DrawConstants& c) {
+                                   GuestExtent size, bool from_edge, DrawConstants& c) {
     Alloc vc = Upload(sizeof(s.vsc), 256);
     std::memcpy(vc.cpu, s.vsc.data(), sizeof(s.vsc));
+    if (from_edge) {
+        const float offset[2] = {s.vsc[59][0] + kXdkOffset, s.vsc[59][1] + kXdkOffset};
+        std::memcpy(vc.cpu + 59 * sizeof(s.vsc[0]), offset, sizeof(offset));
+    }
     Alloc dc = Upload(sizeof(DrawConstants), 256);
     FillSurfaceConstants(s, size, c);
     // The XDK half-pixel offset is in guest pixels. Each screen-space derivative
@@ -2863,7 +2873,7 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
     const Target& target = bound_rt_ ? *bound_rt_ : *bound_ds_;
     c.raster[0] = target.ScaleX();
     c.raster[1] = target.ScaleY();
-    if (!sh.prog || ReadsViewportOffset(s.vs->program)) {
+    if (!from_edge && (!sh.prog || ReadsViewportOffset(s.vs->program))) {
         c.raster[2] = -0.5f * c.raster[0];
         c.raster[3] = -0.5f * c.raster[1];
     }
@@ -3165,10 +3175,11 @@ void D3D12Backend::MarkerMotion(const State& s, const Assembled& a) {
     marker_blended_++;
 }
 
-void D3D12Backend::GeoRec::Keep(const Assembled& a, uint32_t of_prim, uint32_t of_count, bool of_unit) {
+void D3D12Backend::GeoRec::Keep(const Assembled& a, uint32_t of_prim, uint32_t of_count, bool of_unit, bool of_edge) {
     prim = of_prim;
     count = of_count;
     unit = of_unit;
+    from_edge = of_edge;
     regs = a.regs;
     vertex_count = a.vertex_count;
     topology = a.topology;
@@ -3343,6 +3354,20 @@ static bool LondonBackdrop(const State& s, const Assembled& a, uint32_t prim, ui
     return Hash(kernel::HostPtr(t.data), bytes) == 0xCC57ADFB0849A22Aull;
 }
 
+// The title's screen effects start at -0.53125 and count on kXdkOffset, which no other draw here needs. Without it they end
+// that far from the right and bottom edge, and the picture is darker there.
+static bool FromEdge(const Assembled& a) {
+    if (!a.vertices.empty() || !a.vertex_count || a.vertex_count > 4 || !(a.regs & 1)) return false;
+    const VertexElement& e = a.elements[0];
+    if (e.format != DXGI_FORMAT_R32G32_FLOAT && e.format != DXGI_FORMAT_R32G32B32_FLOAT &&
+        e.format != DXGI_FORMAT_R32G32B32A32_FLOAT) return false;
+    const VertexBuffer& vb = a.buffers[e.buffer];
+    float at[2];
+    if (!vb.src || vb.bytes < e.offset + sizeof(at)) return false;
+    std::memcpy(at, vb.src + e.offset, sizeof(at));
+    return at[0] == -kXdkOffset && at[1] == -kXdkOffset;
+}
+
 void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
     PerfScope perf_draw{g_perf.draw};
     g_perf.draws++;
@@ -3395,7 +3420,8 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     GuestExtent size;
     SurfaceSize(bound_rt_ ? s.rt : s.zs, size.w, size.h);
     DrawConstants c{};
-    UploadConstants(s, sh, k, stages, size, c);
+    const bool from_edge = shaped ? rec->from_edge : FromEdge(a);
+    UploadConstants(s, sh, k, stages, size, from_edge, c);
 
     if (cap_) {
         CaptureDraw(s, prim, count, k, c, stages);
@@ -3439,7 +3465,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     } else {
         DrawGeometry(a);
     }
-    if (!replay_ && rec) rec->Keep(a, prim, count, unit);
+    if (!replay_ && rec) rec->Keep(a, prim, count, unit, from_edge);
     EndCountedDraw(query);
 }
 
@@ -3849,8 +3875,11 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
     D3D12_RESOURCE_STATES bs = D3D12_RESOURCE_STATE_PRESENT;
     Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_RENDER_TARGET);
     D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
+    // no black under a picture that covers the whole window: it would cost a third of this step
+    const float shape = app::Widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+    const bool covered = t && !bootMasked_ && !movieStream_ && std::abs(float(bb_w_) - float(bb_h_) * shape) < 0.01f;
     float black[4] = {0, 0, 0, 1};
-    cl_->ClearRenderTargetView(rh, black, 0, nullptr);
+    if (!covered) cl_->ClearRenderTargetView(rh, black, 0, nullptr);
     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
     bound_rt_ = bound_ds_ = nullptr;
     // Keep presenting the black clear through the alternating boot buffers.
@@ -4052,9 +4081,11 @@ void D3D12Backend::Present(const Surface& front) {
     ApplySettings();
 }
 
+// Not yet in the frame that turns the library on after MSAA: its surfaces are still multisampled, and neither the library
+// nor the motion vectors can go with those.
 bool D3D12Backend::UpActive() const {
     const std::string& u = app::Get().upscaler;
-    return !u.empty() && u != "off" && !up_failed_;
+    return samples_ == 1 && !u.empty() && u != "off" && !up_failed_;
 }
 
 // a texture of this format and size, made again when either changes; rtv and uav as asked
@@ -4220,8 +4251,8 @@ Target* D3D12Backend::Upscale(Target& color, Aux& depth, Aux& motion, Aux& mask,
 }
 
 // a copy of a finished picture, kept until it is shown; its number, -1 when there is no memory for it
-int D3D12Backend::Keep(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, const Target& like) {
-    D3D12_RESOURCE_DESC d = res->GetDesc();
+int D3D12Backend::Keep(Target& t) {
+    D3D12_RESOURCE_DESC d = t.res->GetDesc();
     if (d.SampleDesc.Count != 1) return -1;
     d.Flags = D3D12_RESOURCE_FLAG_NONE;
     auto fits = [&](const Kept& p) {
@@ -4254,16 +4285,20 @@ int D3D12Backend::Keep(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, const 
             return -1;
         p.t.state = D3D12_RESOURCE_STATE_COPY_DEST;
     }
-    p.t.fmt = like.fmt;
-    p.t.w = like.w;
-    p.t.h = like.h;
-    p.t.gw = like.gw;
-    p.t.gh = like.gh;
+    p.t.fmt = t.fmt;
+    p.t.w = t.w;
+    p.t.h = t.h;
+    p.t.gw = t.gw;
+    p.t.gh = t.gh;
     p.used = true;
     p.drawn = fence_value_ + 1;
-    Transition(res, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    Transition(p.t.res.Get(), p.t.state, D3D12_RESOURCE_STATE_COPY_DEST);
-    cl_->CopyResource(p.t.res.Get(), res);
+    if (t.ms && t.ms_dirty) {
+        ResolveColour(t, p.t.res.Get(), p.t.state);  // straight from the samples, without a step in between
+    } else {
+        Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(p.t.res.Get(), p.t.state, D3D12_RESOURCE_STATE_COPY_DEST);
+        cl_->CopyResource(p.t.res.Get(), t.res.Get());
+    }
     // read by the present list while the next frame's list is recorded: leave no transition to either
     Transition(p.t.res.Get(), p.t.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     return int(at);
@@ -4279,12 +4314,12 @@ int D3D12Backend::Finish(Target& t, Aux& depth, Aux& motion, Aux& mask, float jx
         Target* o = Upscale(t, depth, motion, mask, jx, jy, scale);
         up_weight_ = weight;
         if (o) {
-            int n = Keep(o->res.Get(), o->state, *o);
+            int n = Keep(*o);
             out_.state = o->state;
             return n;
         }
     }
-    return Keep(t.res.Get(), t.state, t);
+    return Keep(t);
 }
 
 // the GPU starts on what was recorded while the rest of the frame is
@@ -4303,9 +4338,8 @@ bool D3D12Backend::HoldFrame(const Surface& front) {
     Target* t = EnsureTarget(front, false);
     if (!t || !t->res) return false;
     if (LatchCpuWrite(*t)) UploadTarget(*t, front);
-    Resolve(*t);
     presented_.insert(t->data);
-    held_ = Keep(t->res.Get(), t->state, *t);
+    held_ = Keep(*t);
     if (held_ < 0) return false;
     held_ok_ = true;
     held_up_ = false;
@@ -4343,7 +4377,6 @@ int D3D12Backend::EndReplay(const Surface& front) {
     replay_ = false;
     Target* t = EnsureTarget(front, false);
     if (!t || !t->res) return -1;
-    Resolve(*t);
     DumpPresented(*t, "interp");
     const bool up = UpActive() && main_ds_ && IsMain(t) && mv_.res && mask_.res && DepthToR32(*main_ds_, depth32_);
     int n = Finish(*t, depth32_, mv_, mask_, jit_x_, jit_y_, replay_weight_, up);
@@ -4501,7 +4534,7 @@ void D3D12Backend::DumpPresented(Target& t, const char* kind) {
     char name[48];
     snprintf(name, sizeof(name), "%06llu_%s", (unsigned long long)n, interp ? "interp" : kind);
     // Saving waits for the GPU and starts the upload ring over, which would end this frame's replays.
-    if (int kept = Keep(t.res.Get(), t.state, t); kept >= 0) dumps_.push_back({kept, name});
+    if (int kept = Keep(t); kept >= 0) dumps_.push_back({kept, name});
 }
 
 void D3D12Backend::SaveDumps() {

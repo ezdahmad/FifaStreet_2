@@ -696,7 +696,15 @@ HLE_STDCALL(D3DDevice_SetViewport, 1) {
     uint32_t v = a[0];
     // NULL keeps the viewport and only clears the scissors and refreshes the constants, as the library does
     // (D3DDevice_SetBackBufferScale calls it so)
-    if (v) g_state.viewport = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
+    if (v) {
+        auto& p = g_state.viewport;
+        p = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
+        // The title asks for 639 x 479 of its 640 x 480. A TV hides the last column and row, here they are a black strip.
+        if (g_state.rt.size) {
+            if (p.x + p.w == (g_state.rt.size & 0xFFF)) p.w++;
+            if (p.y + p.h == ((g_state.rt.size >> 12) & 0xFFF)) p.h++;
+        }
+    }
     g_state.scissor_count = 0;
     UpdateViewportConstants();
     return 0;
@@ -1207,11 +1215,32 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
 
 // drawing
 
+namespace {
+// The title tints the picture of some stadiums with the last step of its glow (sub_001427D0): the frame is shrunk to a
+// half, a quarter and an eighth in 16 bit colour and laid back over itself at 1/255, one step of brightness at most. Only
+// that last step is needed for the tint, the others cost a slow card a third of its time. The screen effects object:
+// +1C the glow is on, +29 the picture is tinted.
+bool HiddenGlow() {
+    const uint32_t fx = R32(0x3404B8);
+    if (!fx || g_base[fx + 0x1C] || !g_base[fx + 0x29]) return false;
+    gpu::TextureDesc d;
+    if (!gpu::Describe(g_state.rt.header, d) || !d.linear) return false;
+    const gpu::FormatInfo& f = gpu::Format(d.format);
+    if (f.depth || f.bits != 16) return false;
+    uint32_t w, h, frame_w, frame_h;
+    gpu::SurfaceSize(g_state.rt, w, h);
+    gpu::SurfaceSize(SurfaceOf(g_buffers[0]), frame_w, frame_h);
+    for (uint32_t n = 2; n <= 8; n *= 2)
+        if (w * n == frame_w && h * n == frame_h) return true;
+    return false;
+}
+}  // namespace
+
 HLE_STDCALL(D3DDevice_DrawVertices, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Walk(Dev(kDevPush));  // a visibility test begun since the last draw counts this one
     SyncDeferred();
-    if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
+    if (g_backend && !HiddenGlow()) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
     return 0;
 }
 
@@ -1220,7 +1249,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
     Walk(Dev(kDevPush));
     SyncDeferred();
     const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
-    if (g_backend) g_backend->Draw(g_state, a[0], 0, a[1], indices);
+    if (g_backend && !HiddenGlow()) g_backend->Draw(g_state, a[0], 0, a[1], indices);
     return 0;
 }
 
@@ -1255,6 +1284,7 @@ uint32_t UpVertices(const void* src, uint32_t bytes) {
 void DrawUp(uint32_t prim, uint32_t count, const void* vertices, uint32_t stride) {
     if (!g_backend || !count || !stride) return;
     SyncDeferred();
+    if (HiddenGlow()) return;
     auto stream = g_state.streams[0];
     g_state.streams[0] = {UpVertices(vertices, count * stride), stride};
     g_backend->Draw(g_state, prim, 0, count, nullptr);

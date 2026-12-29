@@ -12,16 +12,22 @@ void D3D12Backend::RasterTarget(Target& t) {
     }
 }
 
+void D3D12Backend::ResolveColour(Target& t, ID3D12Resource* to, D3D12_RESOURCE_STATES& state) {
+    bound_rt_ = bound_ds_ = nullptr;
+    cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    Transition(t.ms.Get(), t.ms_state, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+    Transition(to, state, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+    cl_->ResolveSubresource(to, 0, t.ms.Get(), 0, t.fmt);
+}
+
 // Keep multisample data alive across guest feedback reads, copies and interpolated frames.
 void D3D12Backend::ResolveSamples(Target& t) {
     if (!t.ms_dirty) return;
-    bound_rt_ = bound_ds_ = nullptr;
-    cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
     if (!t.depth) {
-        Transition(t.ms.Get(), t.ms_state, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
-        Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RESOLVE_DEST);
-        cl_->ResolveSubresource(t.res.Get(), 0, t.ms.Get(), 0, t.fmt);
+        ResolveColour(t, t.res.Get(), t.state);
     } else {
+        bound_rt_ = bound_ds_ = nullptr;
+        cl_->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
         // Only needed if the guest samples depth. D24S8 cannot use a color resolve.
         auto pso = EnsureDepthCopyPipeline(1, true);
         if (!pso) { up_failed_ = true; return; }
