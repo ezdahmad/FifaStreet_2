@@ -55,13 +55,14 @@ inline void Summary(FILE* out, uint32_t code, const void* address, uint32_t thre
         std::fputc('\n', out);
     }
     std::fprintf(out, "Physical pool KiB (last sample): free %u, largest %u, peak used %u, low memory %u\n"
-        "File overrides %u\nGame frames %u, interpolated %u, late %u, max gap %u us, max pacing overshoot %u us\n",
+        "Files in more than one mod %u\nGame frames %u, interpolated %u, late %u, max gap %u us, max pacing overshoot %u us\n",
         free_kib.load(), largest_kib.load(), peak_kib.load(), pressure.load(), conflicts.load(), frames.load(),
         interpolated.load(), late.load(), max_gap_us.load(), max_overshoot_us.load());
 }
 
-// The last line, after whatever else the caller adds.
+// The last lines, after whatever else the caller adds.
 inline void SummaryEnd(FILE* out) {
-    std::fputs("To report it, put this file, the .dmp file of the same name and the logs folder in one ZIP. Nothing is sent by itself.\n", out);
+    std::fputs("To report it, put this file and the logs folder in one ZIP. The .dmp file of the same name can hold private data, so send "
+               "it only to a developer who asks for it. Nothing is sent by itself.\n", out);
 }
 } // namespace health

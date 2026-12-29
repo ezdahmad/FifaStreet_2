@@ -1,5 +1,15 @@
 #include "core/log.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -10,6 +20,8 @@
 #include <thread>
 #include <vector>
 
+#include "core/hide_path.h"
+
 namespace fs = std::filesystem;
 
 namespace logx {
@@ -18,6 +30,21 @@ static std::mutex g_mutex;
 static FILE* g_file = nullptr;
 static std::string g_path;
 static auto g_start = std::chrono::steady_clock::now();
+static std::string g_home[2];  // the player's Windows folder, and its short form (C:\Users\JOHNSM~1)
+
+static void FindHome() {
+#ifdef _WIN32
+    wchar_t home[MAX_PATH] = {}, brief[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+    if (!n || n >= MAX_PATH || !fs::path(home).has_filename()) return;
+    auto utf8 = [](const wchar_t* path) {
+        auto s = fs::path(path).u8string();
+        return std::string(s.begin(), s.end());
+    };
+    g_home[0] = utf8(home);
+    if (GetShortPathNameW(home, brief, MAX_PATH) && std::wcscmp(home, brief)) g_home[1] = utf8(brief);
+#endif
+}
 
 constexpr int kKeep = 30;
 
@@ -31,6 +58,7 @@ static int RunNumber(const fs::path& file, const std::string& prefix) {
 
 void Init(const std::string& dir, const std::string& prefix, bool append) {
     std::lock_guard<std::mutex> lock(g_mutex);
+    FindHome();
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (!kVerbose) {
@@ -69,6 +97,7 @@ void Write(Level lv, const char* fmt, ...) {
     va_start(ap, fmt);
     std::vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
+    for (auto& home : g_home) HidePath(msg, sizeof(msg), home, "%USERPROFILE%");
     double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count();
     static const char* names[] = {"debug", "info", "warn", "error", "info"};
     auto tid = std::hash<std::thread::id>()(std::this_thread::get_id()) & 0xFFFF;

@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "app/maintenance.h"
 #include "core/health.h"
+#include "core/hide_path.h"
 #include "core/text_file.h"
 #include <sstream>
 #include <mutex>
@@ -177,5 +178,29 @@ int main() {
     CHECK(active("..\\outside\r\n../outside\r\nHD Pack/../../outside\r\n.\r\nC:\\\r\nC:outside\r\n\\\\server\\share\r\n/outside\r\n" +
                  Utf8(fs::absolute("outside")), skipped).empty() && skipped.size() == 9);
     CHECK(active("", skipped).empty() && skipped.empty());
-    std::puts("Snapshot, mod, pressure, crash summary and last crash checks passed");
+    // Only the newest crash reports stay, and only files of ours go.
+    fs::create_directory("crashes");
+    for (int day = 1; day <= 9; ++day)
+        for (auto type : {".txt", ".dmp"})
+            if (day != 8 || type != std::string(".dmp")) std::ofstream("crashes/Game.2026.12.0" + std::to_string(day) + "_18.13.33_33312" + type) << day;
+    for (auto other : {"notes.txt", "Game.txt", "Game.2026.12.01 my copy, do not delete.txt", "Game.2026.12.01_18.13.33_33312.zip"})
+        std::ofstream(fs::path("crashes") / other) << 1;
+    PruneCrashes("crashes", L"Game", 5);
+    PruneCrashes("no such folder", L"Game", 5);
+    CHECK(!fs::exists("crashes/Game.2026.12.04_18.13.33_33312.dmp") && fs::exists("crashes/Game.2026.12.05_18.13.33_33312.dmp"));
+    CHECK(std::distance(fs::directory_iterator("crashes"), fs::directory_iterator()) == 9 + 4);
+    // The player's name in a path does not reach the log.
+    auto hide = [](std::string text, size_t size = 200) {
+        std::vector<char> buffer(std::max(size, text.size() + 1));
+        std::copy(text.begin(), text.end(), buffer.begin());
+        logx::HidePath(buffer.data(), size, "C:\\Users\\Al", "%HOME%");
+        return std::string(buffer.data());
+    };
+    CHECK(hide("Path: C:\\Users\\Al\\Games") == "Path: %HOME%\\Games" && hide("c:/users/AL/x, C:\\Users\\Al") == "%HOME%/x, %HOME%");
+    CHECK(hide("C:\\Users\\Alan\\x C:\\Users\\Al-2 C:\\Users") == "C:\\Users\\Alan\\x C:\\Users\\Al-2 C:\\Users" && hide("").empty());
+    logx::HidePath(nullptr, 0, "", "");
+    char tight[14] = "C:\\Users\\Al\\";  // the name is longer than what it replaces, and nothing is written past the end
+    logx::HidePath(tight, sizeof(tight), "C:\\Users\\Al", "%USERPROFILE%");
+    CHECK(std::string(tight) == "%USERPROFILE%");
+    std::puts("Snapshot, mod, pressure, crash summary, last crash and private path checks passed");
 }

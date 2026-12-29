@@ -62,6 +62,27 @@ void LogCodeAddress(const char* what, const void* a) {
          (unsigned long long)(reinterpret_cast<uintptr_t>(a) - reinterpret_cast<uintptr_t>(mod)));
 }
 
+// A dump would hold the variables of every module in the process, those of Windows and of other programs too. Ours are
+// enough to look into a crash.
+BOOL CALLBACK OnlyOurData(void*, MINIDUMP_CALLBACK_INPUT* in, MINIDUMP_CALLBACK_OUTPUT* out) {
+    switch (in->CallbackType) {
+        case ModuleCallback: {
+            const wchar_t* name = std::wcsrchr(in->Module.FullPath, L'\\');
+            name = name ? name + 1 : in->Module.FullPath;
+            const size_t own = std::wcslen(kGame.name);
+            const bool ours = (!_wcsnicmp(name, kGame.name, own) && name[own] == L'.') || !_wcsicmp(name, L"LaunchVideo.dll") ||
+                              !_wcsicmp(name, L"Decoder.dll");
+            if (!ours) out->ModuleWriteFlags &= ~ULONG(ModuleWriteDataSeg);
+            return TRUE;
+        }
+        case IncludeModuleCallback:
+        case IncludeThreadCallback:
+        case ThreadCallback:
+        case ThreadExCallback: return TRUE;
+        default: return FALSE;
+    }
+}
+
 // crash dump in CrashDumps beside the exe
 LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
     if (e && crash::Repeated(GetCurrentThreadId(), e->ExceptionRecord->ExceptionAddress)) return EXCEPTION_CONTINUE_SEARCH;
@@ -139,10 +160,11 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
     HANDLE f = CreateFileW((dir / name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return EXCEPTION_CONTINUE_SEARCH;
     MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), e, FALSE};
+    MINIDUMP_CALLBACK_INFORMATION filter{OnlyOurData, nullptr};
     MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f,
-                      MINIDUMP_TYPE(MiniDumpWithDataSegs | MiniDumpWithHandleData | MiniDumpWithThreadInfo |
-                                    MiniDumpWithUnloadedModules | MiniDumpWithIndirectlyReferencedMemory),
-                      e ? &info : nullptr, nullptr, nullptr);
+                      MINIDUMP_TYPE(MiniDumpWithDataSegs | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules |
+                                    MiniDumpWithIndirectlyReferencedMemory | MiniDumpFilterModulePaths),
+                      e ? &info : nullptr, nullptr, &filter);
     CloseHandle(f);
     logx::Flush();
     return EXCEPTION_CONTINUE_SEARCH;
@@ -721,6 +743,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             try {
                 for (auto& line : maintenance::LastCrash(app::DataDir() / "logs", log, app::DataDir() / "CrashDumps"))
                     LOGR("%s", line.c_str());
+                maintenance::PruneCrashes(app::DataDir() / "CrashDumps", app::kGame.name, 5);
             } catch (...) { LOGE("crash: could not read the earlier logs"); }
             logx::Flush();
         }

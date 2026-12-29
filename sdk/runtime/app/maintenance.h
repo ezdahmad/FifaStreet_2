@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -137,6 +138,25 @@ inline std::vector<std::string> ActiveMods(const fs::path& mods, const std::stri
         else found.push_back(Utf8(mods / folder));
     }
     return found;
+}
+
+// Keeps the newest crash reports, each a .txt and a .dmp file: name.2026.12.29_18.13.33_33312
+inline void PruneCrashes(const fs::path& dir, const std::wstring& name, size_t keep) {
+    std::error_code ec;
+    std::set<std::wstring> reports;
+    auto report = [&](const fs::path& file) {
+        const auto stem = file.stem().wstring(), type = file.extension().wstring();
+        const bool ours = stem.starts_with(name + L".") && stem.size() > name.size() + 20 && (type == L".txt" || type == L".dmp") &&
+                          stem.find_first_not_of(L"0123456789._", name.size()) == stem.npos;
+        return ours ? stem : std::wstring();
+    };
+    std::vector<fs::path> files;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (auto stem = report(it->path()); !stem.empty()) files.push_back(it->path()), reports.insert(stem);
+    if (reports.size() <= keep) return;
+    const auto oldest = *std::next(reports.begin(), ptrdiff_t(reports.size() - keep));  // the date sorts them
+    for (auto& file : files)
+        if (report(file) < oldest) fs::remove(file, ec);
 }
 
 struct CaseLess {

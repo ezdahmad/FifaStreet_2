@@ -194,8 +194,10 @@ bool SaveVideo() {
 }
 
 void LogSettings() {
+    auto settings = Table();
+    if (!Get().join_ip.empty()) settings.insert_or_assign("join_ip", "(set)");  // another player's address
     std::ostringstream text;
-    text << Table();
+    text << settings;
     std::istringstream lines(text.str());
     LOGR("Settings:");
     for (std::string line; std::getline(lines, line);)

@@ -108,7 +108,7 @@ Close the game and extract the new game ZIP into a fresh folder. Copy **hdd**, *
 
 - **Restore a save** - Close the game and back up `hdd`. Copy the `E` folder from a snapshot in `SaveBackups/hdd` into `hdd`.
 - **Repair a build** - Keep `compiler.zip`, `compiler.sha256` and the `resources` folder beside the EXE. The game can restore missing compiler files offline.
-- **Find a problem** - Check `logs/fifast2.log` for runtime details or `logs/compile.log` if setup fails. Review crash reports in `CrashDumps` before sharing them.
+- **Find a problem** - Check `logs/fifast2.log` for runtime details or `logs/compile.log` if setup fails. After a crash, report it with the newest `.txt` file from `CrashDumps` and the `logs` folder. Keep the `.dmp` files unless a developer asks for one. They can hold private data.
 
 ## Roadmap
 
