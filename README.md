@@ -4,7 +4,7 @@
 
 FIFA Street 2 Remade brings the original Xbox game to Windows. It builds the game locally from your own disc image on first launch and reuses that build each time you play.
 
-**[Download 2.3.7 for Windows](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.3.7/FifaStreet2-Remade-2.3.7-win64.zip)** to fix the crash when you are invited to a tournament in Rule The Street. It also includes everything from 2.3.0 to 2.3.6, with smooth motion at any refresh rate. The [HD Texture Mod](#hd-texture-mod) stays at 2.3.6.
+**[Download 2.4.0 for Windows](https://github.com/ezdahmad/FifaStreet_2/releases/download/remade-v2.4.0/FifaStreet2-Remade-2.4.0-win64.zip)** for steadier motion on slower graphics cards and busy PCs, a faster start, and sound that comes back when your headphones do. It also includes everything from 2.3.0 to 2.3.7, with smooth motion at any refresh rate. The [HD Texture Mod](#hd-texture-mod) stays at 2.3.6.
 
 [Download the game](https://github.com/ezdahmad/FifaStreet_2/releases/latest) | [HD Texture Mod](#hd-texture-mod) | [Update](#how-to-update) | [Graphics](#display--graphics) | [Keyboard controls](#keyboard-controls) | [Mods](#mods) | [Roadmap](#roadmap)
 
