@@ -166,6 +166,9 @@ void StartThread(ThreadRef t) {
         char name[32];
         std::snprintf(name, sizeof(name), "guest %X", t->id);
         NameHostThread(name);
+#ifdef _WIN32
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);  // ahead of other programs on a busy PC
+#endif
         X86Context ctx;
         InitContext(*t, ctx);
         {

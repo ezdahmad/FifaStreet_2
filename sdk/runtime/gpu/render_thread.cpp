@@ -408,6 +408,8 @@ private:
         if (auto set = reinterpret_cast<SetDescription>(
                 reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"))))
             set(GetCurrentThread(), L"render");
+        // The game waits for this thread, and each picture is due at a set time. Behind another program's work both come late.
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         for (;;) {
             Batch* b = nullptr;
             {
@@ -615,11 +617,11 @@ private:
             return best>=12 && best*12>=draws.size();
         };
         Camera current{},prior{},half{};
-        bool shared=findCamera(snaps_,current)&&findCamera(prev_snaps_,prior);
+        bool shared=findCamera(snaps_,current)&&findCamera(prev_snaps_,prior),cut=false;
         if (shared) {
             float dot=0;
             for(int i=12;i<15;++i) dot+=prior[i]*current[i];
-            bool cut=dot<.97f || std::fabs(prior[15]-current[15])>90.f ||
+            cut=dot<.97f || std::fabs(prior[15]-current[15])>90.f ||
                      std::fabs(prior[3]-current[3])>160.f || std::fabs(prior[7]-current[7])>160.f;
             half=current;
             if (!cut) Lerp(half.data(),prior.data(),16,t);
@@ -721,7 +723,9 @@ private:
                     if (prev && BarraBannerJump(rs, c.c, *prev)) prev = nullptr;
                     // Match first to preserve the cursor for subsequent world draws.
                     const bool overlay = ScreenOverlay(rs);
-                    if (overlay) prev = nullptr;
+                    // After a camera cut nothing stands where it stood: all of it is the new view already, not the
+                    // players halfway from their places in the old one.
+                    if (overlay || cut) prev = nullptr;
                     const bool spatial = !overlay && di < snaps_.size();
                     const bool world=spatial && isCamera(snaps_[di],0);
                     const bool second=spatial && isCamera(snaps_[di],96);
@@ -858,6 +862,18 @@ private:
         }
     }
 
+    // A picture `weight` of the way from the frame before to this one, and how long recording it took. False when there
+    // is no room for it.
+    bool MakePicture(float weight, const Surface& front, int& picture, double& ms) {
+        const auto from = Clock::now();
+        if (!inner_->BeginReplay(weight)) return false;
+        Replay(weight);
+        picture = inner_->EndReplay(front);
+        ms = std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+        held_ms_ += ms;
+        return true;
+    }
+
     // The game's frame is complete. With interpolation, pictures between the frame before and this one are drawn for
     // each refresh it covers, and ShowDue puts them up. Otherwise the frame goes up now.
     void PresentFrame(const Batch& b, const Cmd& c) {
@@ -874,10 +890,13 @@ private:
         if (gap > health::max_gap_us) health::max_gap_us = gap;
         if (health::frames % 600 == 0)
             LOGR("pacing: total %u frames, %u interpolated, %u late, max gap %u us, max overshoot %u us, %u pictures, %u skipped, "
-                 "%.2f Hz, every %d (0: the game's own), reserve %.1f ms, picture %.2f ms CPU %.2f ms GPU, %.2f ms to show",
+                 "%.2f Hz, every %d (0: the game's own), reserve %.1f ms, picture %.2f ms CPU %.2f ms GPU, %.2f ms to show, "
+                 "%u frames had no time for one between",
                  health::frames.load(), health::interpolated.load(), health::late.load(),
                  health::max_gap_us.load(), health::max_overshoot_us.load(), health::pictures.load(), health::skipped.load(),
-                 app::RefreshHz(), pacer_.own_only() ? 0 : pacer_.stride(), pacer_.reserve(), replay_ms_, inner_->GpuMs(), inner_->ShowMs());
+                 app::RefreshHz(), pacer_.own_only() ? 0 : pacer_.stride(), pacer_.reserve(), replay_ms_, inner_->GpuMs(), inner_->ShowMs(), bare_);
+        pacer_.Spent(target_ms, since, held_ms_ + inner_->WaitedMs(), inner_->Behind());
+        held_ms_ = 0;
         const app::Sync sync = SyncNow();
         const app::ScreenClock screen = app::Screen(sync == app::Sync::VSync &&
                                                     (app::Get().interp || app::Multiple(app::RefreshHz())));
@@ -891,14 +910,25 @@ private:
                                      std::min(inner_->ShowMs(), target_ms)});
             DropShots(true);
             matches_.clear();
-            for (const app::Shot& shot : plan) {
-                if (shot.weight >= 1) continue;
-                auto t = Clock::now();
-                ShowDue();
-                if (!inner_->BeginReplay(shot.weight)) break;
-                Replay(shot.weight);
-                Queue(shot, inner_->EndReplay(c.s1));
-                replay_ms_ += (std::chrono::duration<double, std::milli>(Clock::now() - t).count() - replay_ms_) * 0.05;
+            int picture = -1;
+            double ms = 0;
+            if (pacer_.over()) ++bare_;
+            if (plan.empty() || plan.front().weight < 1) {
+                test_in_ = test_wait_ = 30;
+                for (const app::Shot& shot : plan) {
+                    if (shot.weight >= 1) continue;
+                    ShowDue();
+                    if (!MakePicture(shot.weight, c.s1, picture, ms)) break;
+                    Queue(shot, picture);
+                    replay_ms_ += (std::min(ms, target_ms) - replay_ms_) * 0.05;  // one held up by something else counts little
+                }
+            } else if (pacer_.measure() && --test_in_ <= 0) {
+                // One that nobody sees, to notice when a slow moment is over. While they stay slow it waits longer each time.
+                test_in_ = test_wait_ = std::min(test_wait_ * 2, 1800);
+                if (MakePicture(0.5f, c.s1, picture, ms)) {
+                    inner_->DropPicture(picture);
+                    replay_ms_ = std::min(replay_ms_, ms);
+                }
             }
             SignalReplayed(b.id);
             int held = inner_->KeepHeld();
@@ -1019,6 +1049,9 @@ private:
     std::deque<Shown> shots_;  // in the order they go up
     app::Pacer pacer_;
     double replay_ms_ = 1;     // the CPU's time for one
+    double held_ms_ = 0;       // the CPU's time for all since the frame before
+    int test_in_ = 30, test_wait_ = 30;  // frames until one is drawn only to measure it
+    uint32_t bare_ = 0;        // frames that went without, too much was drawn already
     std::vector<const DrawSnap*> matches_;  // this frame's draws in the frame before
     void Queue(const app::Shot& s, int picture) {
         if (picture >= 0) shots_.push_back({s.due, s.show, picture, s.rest, health::frames.load() - 1 + double(s.weight)});

@@ -566,6 +566,26 @@ double GamePeriod() {
 }
 void SteerGame(double ms) { g_steer = ms; }
 
+namespace {
+// Sleeps up to just before `end` and spins the rest, as a sleep can end late: by up to half a millisecond with the
+// exact timer, by one or two without it (Windows before 10 1803 has none).
+void WaitUntil(std::chrono::steady_clock::time_point end) {
+    using namespace std::chrono;
+    static const HANDLE timer =
+        CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    const auto spin = microseconds(timer ? 500 : 2000);
+    for (;;) {
+        const auto left = duration_cast<nanoseconds>(end - spin - steady_clock::now()).count();
+        if (left < 100000) break;
+        LARGE_INTEGER due;
+        due.QuadPart = -left / 100;
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 50);
+        else Sleep(1);
+    }
+    while (steady_clock::now() < end) YieldProcessor();
+}
+}  // namespace
+
 void Pace() {
     using clock = std::chrono::steady_clock;
     static clock::time_point next = clock::now();
@@ -583,8 +603,7 @@ void Pace() {
     next += period + std::chrono::nanoseconds(int64_t(g_steer.exchange(0) * 1e6));
     // Recover from a missed deadline without a burst of catch-up frames.
     if (next < now - period / 2) next = now;
-    while (clock::now() + std::chrono::milliseconds(2) < next) Sleep(1);
-    while (clock::now() < next) std::this_thread::yield();
+    WaitUntil(next);
 }
 
 }  // namespace app

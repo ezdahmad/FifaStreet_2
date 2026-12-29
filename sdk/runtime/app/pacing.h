@@ -75,6 +75,18 @@ struct PaceInput {
 
 class Pacer {
 public:
+    // For every game frame, before its pictures are planned: the time since the frame before, how much of it went into
+    // recording pictures and waiting for the GPU, and how many earlier frames the GPU has not finished.
+    // The pictures cost more than there is time for when the GPU is a whole frame behind, or when the game loses time to
+    // them; what a loading pause adds is not their doing. This frame then does without the ones in between, before the
+    // game has to wait for the GPU, and a few such frames in a short time mean fewer from now on.
+    void Spent(double period, double since, double held, int behind) {
+        lost_ = std::max(0.0, lost_ + std::min(since - period, held - 0.1 * period));
+        over_ = behind > 1 || lost_ > 0.2 * period;
+        if (over_) lost_ = 0;
+        overs_ = over_ ? overs_ + 1 : std::max(0.0, overs_ - 0.05);
+    }
+
     // Pictures for the refreshes this frame covers. Interpolation needs the frame after a moment to show it, so the
     // game is shown a frame and a small reserve late, and that delay stays the same.
     std::vector<Shot> Plan(const PaceInput& in) {
@@ -91,7 +103,7 @@ public:
             arrival_ = expected + (in.now - expected) * 0.05;
         }
         running_ = true;
-        Budget(in, d, n);
+        Budget(in, d, n, overs_ >= 3);
         const double lead = Lead(d, show_);
 
         // Handing over early leaves the GPU the time until the refresh.
@@ -104,7 +116,7 @@ public:
         std::vector<Shot> out;
         if (in.sync != Sync::VSync) {
             int count = std::max(1, FreePictures(in.sync, 1000 / d) / stride_);
-            for (int i = 0; i < count; i++) {
+            for (int i = over_ ? count - 1 : 0; i < count; i++) {
                 double at = begin + i * P / count;
                 out.push_back({at, at, float(i + 1) / float(count), false});
             }
@@ -114,9 +126,11 @@ public:
         // on a multiple of 60 Hz the refreshes fall at fixed places in a frame, the last on the frame itself
         const double shift = n ? 0.5 * d / P : 0;
         if (n) Steer(begin - 0.5 * d, in.screen, 0);
-        if (own_only_) {
-            // the refresh nearest to where the frame falls among in-between pictures
-            shown_ = Next(in.screen, std::max({begin + P - 0.5 * d, shown_ + 0.5 * d, in.now}));
+        if (own_only_ || over_) {
+            // The refresh nearest to where the frame falls: among in-between pictures at the end of the time they cover.
+            // Without any it waits for nothing.
+            const double at = own_only_ ? begin - 0.5 * d : begin + P - (n ? d : 0.5 * d);
+            shown_ = Next(in.screen, std::max({at, shown_ + 0.5 * d, in.now}));
             out.push_back({shown_ - lead, shown_, 1, false});
             return out;
         }
@@ -154,7 +168,11 @@ public:
     double steer() const { return steer_; }  // how much later the next game frame should start
     int stride() const { return stride_; }
     bool own_only() const { return own_only_; }  // the game's own frames, nothing between them
+    // The GPU has time for pictures in between and there are none: only the time it last took to record one speaks
+    // against them. Nothing renews that number while none are drawn.
+    bool measure() const { return measure_; }
     double reserve() const { return reserve_; }
+    bool over() const { return over_; }  // this frame does without pictures in between
 
     // How long before its refresh a picture is handed over: time enough to put it up, but not done before the
     // refresh ahead of it.
@@ -177,39 +195,71 @@ private:
     // A PC that cannot draw every refresh draws every second or third: evenly spaced beats now and then late.
     // Pictures stay on time until the GPU is about 95% busy, then nearly all of them come late. Never fewer than the
     // game's own frames: those go up alone, without an even beat, only when drawing would hold up the game itself.
-    void Budget(const PaceInput& in, double d, int n) {
+    // Looked at once a second. Averages lag behind a scene that gets heavy all at once, so when the pictures already cost
+    // too much (`now`), the newest numbers count and there are fewer of them at once.
+    void Budget(const PaceInput& in, double d, int n, bool now) {
         cpu_ += (in.cpu - cpu_) * 0.05;
         gpu_ += (in.gpu - gpu_) * 0.05;
         show_ += (in.show - show_) * 0.05;
-        if (++frames_ % 60) return;
         const double own = in.sync != Sync::VSync || n ? 1 : 0;  // pictures shown that are the game's frame itself
-        const double room = std::min(0.45 * in.period / std::max(cpu_, 0.01),
-                                     (0.92 * in.period - gpu_ - own * show_) / std::max(gpu_ + show_, 0.01));
+        auto shown = [&](int s) {
+            return in.sync == Sync::VSync ? in.period / (d * s) : double(std::max(1, FreePictures(in.sync, 1000 / d) / s));
+        };
+        auto allowed = [&](int s) { return !(n && n % s) && (s == 1 || shown(s) >= 0.98); };
+        if (now) {
+            overs_ = 0;
+            if (own_only_ || shown(stride_) - own < 0.02) return;  // none left to leave out
+            frames_ = 0;
+            cpu_ = std::max(cpu_, in.cpu);
+            gpu_ = std::max(gpu_, in.gpu);
+            show_ = std::max(show_, in.show);
+        } else if (++frames_ % 60) {
+            return;
+        }
+        calm_++;
+        const double gpu_room = (0.92 * in.period - gpu_ - own * show_) / std::max(gpu_ + show_, 0.01);
+        const double room = std::min(0.45 * in.period / std::max(cpu_, 0.01), gpu_room);
         const int have = own_only_ ? 99 : stride_;
-        int best = 1;
+        int best = 0;
         double least = 0;
         bool fits = false;
-        for (int s = 1; s <= 16; s++) {
-            const double shown = in.sync == Sync::VSync ? in.period / (d * s)
-                                                        : double(std::max(1, FreePictures(in.sync, 1000 / d) / s));
-            if (n && n % s) continue;
-            if (s > 1 && shown < 0.98) break;
+        for (int s = now ? stride_ + 1 : 1; s <= 16 && !fits; s++) {
+            if (!allowed(s)) continue;
             best = s;
-            least = shown;
-            fits = shown - own <= std::max(0.02, room * (s < have ? 0.8 : 1.0));
-            if (fits) break;
+            least = shown(s);
+            fits = least - own <= std::max(0.02, room * (s >= have ? 1.0 : calm_ < 10 ? 0.8 : 0.9));
         }
         const double load = std::max(least * cpu_ / 0.45, (gpu_ + least * (gpu_ + show_)) / 0.98) / in.period;
-        own_only_ = in.sync == Sync::VSync && !fits && load > (own_only_ ? 0.85 : 1);
-        stride_ = best;
+        const bool alone = in.sync == Sync::VSync && !fits && (!best || load > (own_only_ ? 0.85 : 1));
+        const int then = alone ? 99 : best ? best : stride_;
+        // The numbers do not hold everything: another program on the GPU, the game's own share of the processor. When more
+        // pictures soon prove too many again, the next try waits twice as long.
+        if (then > have) {
+            if (calm_ > 4 * wait_ + 10) wait_ = 2;
+            else if (raised_) wait_ = std::min(2 * wait_, 60);
+        }
+        if (then > have || (then < have && calm_ >= wait_)) {
+            raised_ = then < have;
+            calm_ = 0;
+            own_only_ = alone;
+            if (best) stride_ = best;
+        }
+        measure_ = false;
+        if (own_only_ || shown(stride_) - own < 0.02)
+            for (int s = 1; s <= 16; s++)
+                if (allowed(s) && shown(s) - own >= 0.02 && shown(s) - own <= 0.8 * gpu_room) measure_ = true;
     }
 
     bool running_ = false;
     double arrival_ = 0, reserve_ = 0, shown_ = -1e18, steer_ = 0;
+    bool over_ = false;                                  // this frame's pictures cost too much
+    double lost_ = 0, overs_ = 0;                        // time the game lost to them, and how many such frames lately
+    int calm_ = 0, wait_ = 2;                            // seconds since the number of pictures changed, and until more are tried
+    bool raised_ = false;                                // the last change was to more
     double cpu_ = 1, gpu_ = 1, show_ = 0;
     uint32_t frames_ = 0;
     int stride_ = 1;
-    bool own_only_ = false;
+    bool own_only_ = false, measure_ = false;
 };
 
 }  // namespace app

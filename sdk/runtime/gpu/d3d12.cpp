@@ -670,6 +670,8 @@ public:
     void DropPicture(int n) override;
     double GpuMs() override { return timed_[0].ms; }
     double ShowMs() override { return timed_[1].ms; }
+    int Behind() override;
+    double WaitedMs() override { return std::exchange(waited_ms_, 0.0); }
     // done once the list being recorded, the next fence value, has run
     void GetReport(uint32_t report) override { reports_.push_back({report, counted_, fence_value_ + 1}); }
 
@@ -900,6 +902,7 @@ private:
     ComPtr<ID3D12Fence> fence_;
     HANDLE event_ = nullptr;
     uint64_t fence_value_ = 0;
+    double waited_ms_ = 0;
     Frame frames_[kFrames];
     uint64_t frame_ = 0;
     ComPtr<ID3D12GraphicsCommandList> cl_;
@@ -1452,8 +1455,17 @@ void D3D12Backend::Flush() {
 }
 
 void D3D12Backend::WaitFence(uint64_t value) {
+    const auto from = PerfClock::now();
     fence_->SetEventOnCompletion(value, event_);
     WaitForSingleObject(event_, INFINITE);
+    waited_ms_ += PerfMs(from);
+}
+
+int D3D12Backend::Behind() {
+    const uint64_t done = fence_->GetCompletedValue();
+    int n = 0;
+    for (uint64_t k = 1; k < kFrames && k <= frame_; k++) n += frames_[(frame_ - k) % kFrames].fence > done;
+    return n;
 }
 
 // every picture handed over has gone up
