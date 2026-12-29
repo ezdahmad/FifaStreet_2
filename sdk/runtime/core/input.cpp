@@ -134,10 +134,7 @@ void UpdatePads() {
     RetryWithDirectInput();
 }
 
-}  // namespace
-
-void Init() {
-    if (g_sdl) return;  // started already for the game code window
+void Start() {
     // WGI reads the triggers apart and HIDAPI takes PlayStation and Switch pads. Reads come from the guest's threads,
     // so SDL's own thread takes the device notices.
     SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "1");
@@ -159,6 +156,21 @@ void Init() {
         for (int i = 0; i < count; i++) AddPad(ids[i]);
         SDL_free(ids);
     }
+}
+
+}  // namespace
+
+// Windows can take seconds to list the devices, so the search runs beside the start of the game. A controller it finds
+// counts as plugged in at that moment.
+void Init() {
+    static std::once_flag once;  // the game code window starts it earlier
+    std::call_once(once, [] {
+        std::thread([] {
+            Start();
+            // the devices belong to the thread that opened them, so it stays until the game exits
+            for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+        }).detach();
+    });
 }
 
 Pad Poll(int port) {
